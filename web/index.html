@@ -45,7 +45,8 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 .g th small{display:block;color:var(--mut);font-weight:400;font-size:11px}
 .g tr.flt th{top:37px;padding:4px;cursor:default}
 .g tr.flt input,.g tr.flt select{width:100%;padding:4px 6px;font-size:12px}
-.g td{padding:6px;border-bottom:1px solid #eef1f5;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}
+.g td select,.g td input{padding:2px 4px;font-size:12px}
+.g td{padding:4px 6px;border-bottom:1px solid #eef1f5;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}
 .g td.n{text-align:right;font-variant-numeric:tabular-nums}
 .g tbody tr:hover{background:#f4f8ff}
 .g a{color:var(--blue2);text-decoration:none;font-weight:600;cursor:pointer}
@@ -107,13 +108,16 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
     <div class="row">
       <label class="f">Từ ngày<input type="date" id="tu"></label>
       <label class="f">Đến ngày<input type="date" id="den"></label>
+      <label class="f">Kỳ<select id="ky"><option value="">—</option><option value="t1">Tháng 1</option><option value="t2">Tháng 2</option><option value="t3">Tháng 3</option><option value="t4">Tháng 4</option><option value="t5">Tháng 5</option><option value="t6">Tháng 6</option><option value="t7">Tháng 7</option><option value="t8">Tháng 8</option><option value="t9">Tháng 9</option><option value="t10">Tháng 10</option><option value="t11">Tháng 11</option><option value="t12">Tháng 12</option><option value="q1">Quý 1</option><option value="q2">Quý 2</option><option value="q3">Quý 3</option><option value="q4">Quý 4</option><option value="n">Cả năm</option></select></label>
+      <label class="f">Năm<input type="number" id="nam" style="width:80px"></label>
       <button class="btn pill" data-q="thang">Tháng này</button>
       <button class="btn pill" data-q="thangtruoc">Tháng trước</button>
       <button class="btn pill" data-q="quy">Quý này</button>
       <button class="btn pill" data-q="quytruoc">Quý trước</button>
       <button class="btn pill" data-q="nam">Năm nay</button>
       <button class="btn pill" data-q="namtruoc">Năm trước</button>
-      <label style="display:flex;gap:6px;align-items:center;margin-left:8px"><input type="checkbox" id="locNgay"> Lọc bảng theo ngày</label>
+      <button class="btn pill" data-q="tatca">Tất cả</button>
+      <label style="display:flex;gap:6px;align-items:center;margin-left:8px"><input type="checkbox" id="locNgay" checked> Lọc bảng theo ngày</label>
     </div>
   </div>
 
@@ -139,7 +143,11 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
     <div class="tool"><h3 style="margin:0">Danh sách hóa đơn</h3>
       <select id="hdLoai" onchange="loadHd()"><option value="mua">Mua vào</option><option value="ban">Bán ra</option></select>
       <button class="btn g" onclick="quickJob([$('#hdLoai').value])">Tải hóa đơn</button>
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="hdGoc" onchange="loadHd()"> Đưa HĐ ĐC/TT về kỳ gốc</label>
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="hdChua" onchange="loadHd()"> HĐ chưa duyệt</label>
       <span class="sp"></span>
+      <select id="hdBulk"><option value="">Với HĐ đã tích…</option><option>Đã duyệt</option><option>Chưa duyệt</option><option>Không duyệt</option><option value="dv1">Đánh dấu HĐ DV</option><option value="dv0">Bỏ HĐ DV</option></select>
+      <button class="btn" onclick="bulkHd()">Áp dụng</button>
       <button class="btn g" onclick="exportGrid('hd')">Xuất Excel</button>
       <button class="btn" onclick="loadHd()">↻</button></div>
     <div id="gHd"></div>
@@ -221,10 +229,18 @@ function quick(k){const n=new Date(),y=n.getFullYear(),m=n.getMonth(),q=Math.flo
   if(k=='quytruoc'){a=new Date(y,q*3-3,1);b=new Date(y,q*3,0)}
   if(k=='nam'){a=new Date(y,0,1);b=n}
   if(k=='namtruoc'){a=new Date(y-1,0,1);b=new Date(y-1,11,31)}
+  if(k=='tatca'){$('#locNgay').checked=false;return reloadCur()}
+  $('#locNgay').checked=true;$('#ky').value='';$('#nam').value=a.getFullYear();
   $('#tu').value=iso(a);$('#den').value=iso(b);reloadCur()}
 $$('[data-q]').forEach(b=>b.onclick=()=>quick(b.dataset.q));
 $('#locNgay').onchange=reloadCur; $('#tu').onchange=$('#den').onchange=()=>$('#locNgay').checked&&reloadCur();
 quick('thang');
+function kyChange(){const k=$('#ky').value,y=+$('#nam').value||new Date().getFullYear();if(!k)return;let a,b;
+  if(k[0]=='t'){const m=+k.slice(1)-1;a=new Date(y,m,1);b=new Date(y,m+1,0)}
+  if(k[0]=='q'){const q=+k.slice(1)-1;a=new Date(y,q*3,1);b=new Date(y,q*3+3,0)}
+  if(k=='n'){a=new Date(y,0,1);b=new Date(y,11,31)}
+  $('#tu').value=iso(a);$('#den').value=iso(b);$('#locNgay').checked=true;reloadCur()}
+$('#ky').onchange=kyChange;$('#nam').onchange=kyChange;
 
 /* ---------- tabs ---------- */
 function showTab(t){CUR=t;$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));
@@ -269,12 +285,16 @@ function openSub(sub){if(SEL.length)api('/api/open',{method:'POST',body:{path:CF
 /* ---------- grid ---------- */
 const fmt=v=>v==null||v===''?'':typeof v=='number'?v.toLocaleString('vi-VN',{maximumFractionDigits:2}):v;
 function grid(id,cols,rows,title){
-  const st=GRIDS[id]||{f:{},sort:null};st.cols=cols;st.all=rows;st.title=title;GRIDS[id]=st;
+  const st=GRIDS[id]||{f:{},sort:null,ps:100,page:0};st.cols=cols;st.all=rows;st.title=title;st.page=0;GRIDS[id]=st;
   const el=$('#'+id);
   el.innerHTML=`<div class="tool"><span class="mut" id="${id}_c"></span></div><div class="gwrap"><table class="g"><thead><tr>${
     cols.map((c,i)=>`<th data-i="${i}" style="${c.w?'min-width:'+c.w+'px':''}">${c.t}${c.s?`<small>${c.s}</small>`:''}</th>`).join('')}</tr><tr class="flt">${
     cols.map((c,i)=>c.opts?`<th><select data-i="${i}"><option value="">(Tất cả)</option>${[...new Set(rows.map(r=>r[c.k]).filter(Boolean))].map(o=>`<option>${o}</option>`).join('')}</select></th>`
-      :c.nofilter?'<th></th>':`<th><input data-i="${i}" placeholder="🔍"></th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
+      :c.nofilter?'<th></th>':`<th><input data-i="${i}" placeholder="🔍"></th>`).join('')}</tr></thead><tbody></tbody></table></div>
+    <div class="tool" style="margin-top:6px">${[20,50,100,0].map(n=>`<button class="btn ps" data-n="${n}">${n||'Tất cả'}</button>`).join('')}
+      <button class="btn" data-pg="-1">‹</button><span id="${id}_pg" class="mut"></span><button class="btn" data-pg="1">›</button></div>`;
+  el.querySelectorAll('.ps').forEach(b=>b.onclick=()=>{st.ps=+b.dataset.n;st.page=0;draw(id)});
+  el.querySelectorAll('[data-pg]').forEach(b=>b.onclick=()=>{st.page+=+b.dataset.pg;draw(id)});
   el.querySelectorAll('.flt [data-i]').forEach(x=>{x.value=st.f[x.dataset.i]||'';x.oninput=x.onchange=()=>{st.f[x.dataset.i]=x.value;draw(id)}});
   el.querySelectorAll('thead tr:first-child th').forEach(th=>th.onclick=()=>{const i=+th.dataset.i;st.sort=st.sort&&st.sort[0]==i?[i,-st.sort[1]]:[i,1];draw(id)});
   draw(id);
@@ -284,11 +304,15 @@ function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every(
     const v=String(col.v?col.v(row):row[col.k]??'').toLowerCase();return col.opts?v==f:v.includes(f)}));
   if(st.sort){const[i,d]=st.sort,k=c[i].k;r=[...r].sort((a,b)=>{const x=a[k]??'',y=b[k]??'';return (typeof x=='number'&&typeof y=='number'?x-y:String(x).localeCompare(String(y)))*d})}
   st.view=r;
+  const pages=st.ps?Math.max(1,Math.ceil(r.length/st.ps)):1;st.page=Math.min(Math.max(0,st.page),pages-1);
+  const show=st.ps?r.slice(st.page*st.ps,(st.page+1)*st.ps):r;
+  $('#'+id+'_pg').textContent=` ${st.page+1}/${pages} `;
+  $$('#'+id+' .ps').forEach(b=>b.classList.toggle('b',+b.dataset.n==st.ps));
   const sums=c.map(col=>col.sum?r.reduce((s,x)=>s+(+x[col.k]||0),0):null);
-  $('#'+id+' tbody').innerHTML=r.slice(0,3000).map(row=>'<tr>'+c.map(col=>{const v=col.r?col.r(row):fmt(row[col.k]);
+  $('#'+id+' tbody').innerHTML=show.map(row=>'<tr>'+c.map(col=>{const v=col.r?col.r(row):fmt(row[col.k]);
      return `<td class="${typeof row[col.k]=='number'?'n':''}" title="${String(row[col.k]??'').replace(/"/g,'')}">${v}</td>`}).join('')+'</tr>').join('')+
     (sums.some(x=>x!=null)?'<tr style="font-weight:700;background:#f7f9fc">'+c.map((col,i)=>`<td class="n">${i==0?'TỔNG':sums[i]!=null?fmt(sums[i]):''}</td>`).join('')+'</tr>':'');
-  $('#'+id+'_c').textContent=`${r.length} dòng`+(r.length>3000?' (hiển thị 3000 dòng đầu, Xuất Excel để xem hết)':'')}
+  $('#'+id+'_c').textContent=`${r.length} trong ${st.all.length} dòng`}
 async function exportGrid(k){const id={hd:'gHd',bk:'gBk',tk:'gTk',gnt:'gGnt'}[k],st=GRIDS[id];if(!st)return;
   const cols=st.cols.filter(c=>!c.noexp).map(c=>[c.k,c.t+(c.s?' '+c.s:'')]);
   const res=await api('/api/export',{method:'POST',body:{title:st.title,cols,rows:st.view}});
@@ -301,12 +325,29 @@ const inRange=d=>{if(!$('#locNgay').checked||!d)return true;const s=d.length>10&
 const multi=()=>SEL.length>1;
 
 /* ---------- từng tab ---------- */
-async function loadHd(){const l=$('#hdLoai').value;const rows=(await fetchAll('invoices','&loai='+l)).filter(r=>inRange(r.ngay));
-  rows.forEach(r=>r.ngay_vn=vn(r.ngay));
-  grid('gHd',[...(multi()?[{k:'mst',t:'MST tải'}]:[]),{k:'ky_hieu',t:'Ký hiệu'},{k:'so',t:'Số HĐ'},{k:'ngay_vn',t:'Ngày lập'},
-    {k:'mst_ban',t:'MST bán'},{k:'ten_ban',t:'Người bán',w:220},{k:'mst_mua',t:'MST mua'},{k:'ten_mua',t:'Người mua',w:220},
-    {k:'chua_thue',t:'Tiền chưa thuế',sum:1},{k:'thue',t:'Tiền thuế',sum:1},{k:'tong',t:'Tổng thanh toán',sum:1},
-    {k:'trang_thai',t:'Trạng thái',opts:1},{k:'file',t:'XML',nofilter:1,noexp:1,r:r=>fileLink(r.file,'XML')}],rows,'hoa_don_'+l)}
+const DUYET=['Chưa duyệt','Đã duyệt','Không duyệt'];
+async function loadHd(){const l=$('#hdLoai').value,goc=$('#hdGoc').checked;
+  let rows=(await fetchAll('invoices','&loai='+l)).filter(r=>inRange(goc&&r.ngay_goc?r.ngay_goc:r.ngay));
+  if($('#hdChua').checked)rows=rows.filter(r=>r.duyet=='Chưa duyệt');
+  rows.forEach(r=>r.ngay_vn=vn(r.ngay));const ban=l=='ban';
+  grid('gHd',[{k:'_chk',t:'<input type="checkbox" id="hdAll">',nofilter:1,noexp:1,r:r=>`<input type="checkbox" class="hdc" data-key="${r.key}" data-mst="${r.mst}">`},
+    ...(multi()?[{k:'mst',t:'MST tải'}]:[]),{k:'ngay_vn',t:'Ngày'},{k:'ky_hieu',t:'Ký hiệu HĐ'},{k:'so',t:'Số HĐ'},
+    ban?{k:'mst_mua',t:'MST người mua'}:{k:'mst_ban',t:'MST người bán'},ban?{k:'ten_mua',t:'Người mua',w:260}:{k:'ten_ban',t:'Người bán',w:260},
+    {k:'chua_thue',t:'Tiền C.Thuế',sum:1},{k:'thue',t:'Tiền Thuế',sum:1},{k:'ck',t:'Tiền CK.TM',sum:1},{k:'phi',t:'Tiền phí',sum:1},{k:'tong',t:'Tiền T.Toán',sum:1},
+    {k:'trang_thai',t:'T.thái HĐ',opts:1},{k:'kq',t:'Kết quả k.tra',opts:1},
+    {k:'duyet',t:'Duyệt nội bộ',opts:1,r:r=>`<select class="ed" data-f="duyet" data-key="${r.key}" data-mst="${r.mst}">${DUYET.map(d=>`<option ${d==r.duyet?'selected':''}>${d}</option>`).join('')}</select>`},
+    {k:'dv',t:'HĐ DV',nofilter:1,r:r=>`<input type="checkbox" class="ed" data-f="dv" data-key="${r.key}" data-mst="${r.mst}" ${r.dv?'checked':''}>`},
+    {k:'ghi_chu',t:'Ghi chú',w:160,r:r=>`<input class="ed" data-f="ghi_chu" data-key="${r.key}" data-mst="${r.mst}" value="${(r.ghi_chu||'').replace(/"/g,'&quot;')}" style="width:150px;padding:3px">`},
+    {k:'file',t:'XML',nofilter:1,noexp:1,r:r=>fileLink(r.file,'XML')}],rows,'hoa_don_'+l);
+  $('#hdAll').onclick=e=>{e.stopPropagation();$$('#gHd .hdc').forEach(c=>c.checked=e.target.checked)}}
+async function saveNote(mst,keys,data){await api('/api/note',{method:'POST',body:{mst,keys,...data}});
+  GRIDS.gHd.all.forEach(r=>{if(r.mst==mst&&keys.includes(r.key))Object.assign(r,data)})}
+$('#gHd').addEventListener('change',e=>{const t=e.target;if(!t.classList.contains('ed'))return;
+  const v=t.type=='checkbox'?t.checked:t.value;saveNote(t.dataset.mst,[t.dataset.key],{[t.dataset.f]:v})});
+async function bulkHd(){const v=$('#hdBulk').value;if(!v)return;const ch=$$('#gHd .hdc:checked');if(!ch.length)return alert('Tích chọn hóa đơn trước');
+  const by={};ch.forEach(c=>(by[c.dataset.mst]=by[c.dataset.mst]||[]).push(c.dataset.key));
+  const data=v=='dv1'?{dv:true}:v=='dv0'?{dv:false}:{duyet:v};
+  for(const m in by)await saveNote(m,by[m],data);draw('gHd')}
 async function loadBk(){const l=$('#bkLoai').value;let rows=(await fetchAll('bangke','&loai='+l)).filter(r=>inRange(r['Ngày lập']));
   if($('#bkGop').checked){const m={};rows.forEach(r=>{const k=[r['Mã hàng'],r['Tên hàng'],r['ĐVT']].join('|');
      const a=m[k]||(m[k]={'Mã hàng':r['Mã hàng'],'Tên hàng':r['Tên hàng'],'ĐVT':r['ĐVT'],'Số lượng':0,'Thành tiền':0,'Tiền thuế':0,'Số HĐ':0});

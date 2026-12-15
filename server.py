@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -258,23 +258,59 @@ def worker(d):
 TTHAI = {1: "Hóa đơn mới", 2: "Thay thế", 3: "Điều chỉnh", 4: "Bị thay thế", 5: "Bị điều chỉnh", 6: "Đã hủy"}
 
 
+TTXLY = {5: "Đã cấp mã", 6: "TCT nhận k mã", 8: "Máy tính tiền"}
+
+
+def _note_path(mst):
+    return os.path.join(out_dir(), mst, "hoa_don", "xu_ly.json")
+
+
+def _notes(mst):
+    p = _note_path(mst)
+    return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+
+
+def _inv_key(x):
+    return f"{x.get('nbmst')}|{x.get('khmshdon')}|{x.get('khhdon')}|{x.get('shdon')}"
+
+
 def invoices(mst, loai):
     p = os.path.join(out_dir(), mst, "hoa_don", f"danh_sach_{loai}.json")
     if not os.path.exists(p):
         return []
     xml_dir = os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}")
+    notes = _notes(mst)
     rows = []
     for x in json.load(open(p, encoding="utf-8")):
         f = os.path.join(xml_dir, f"{x.get('nbmst')}_{x.get('khmshdon')}{x.get('khhdon')}_{x.get('shdon')}.zip")
+        k = _inv_key(x)
+        n = notes.get(k, {})
+        goc = (x.get("tdlhdgoc") or x.get("tdlhdon_goc") or "")[:10]
         rows.append({
-            "ky_hieu": f"{x.get('khmshdon', '')}{x.get('khhdon', '')}", "so": x.get("shdon"),
-            "ngay": (x.get("tdlap") or "")[:10], "mst_ban": x.get("nbmst"), "ten_ban": x.get("nbten"),
+            "key": k, "ky_hieu": f"{x.get('khmshdon', '')}{x.get('khhdon', '')}", "so": str(x.get("shdon") or ""),
+            "ngay": (x.get("tdlap") or "")[:10], "ngay_goc": goc,
+            "mst_ban": x.get("nbmst"), "ten_ban": x.get("nbten"),
             "mst_mua": x.get("nmmst"), "ten_mua": x.get("nmten"),
-            "chua_thue": x.get("tgtcthue"), "thue": x.get("tgtthue"), "tong": x.get("tgtttbso"),
+            "chua_thue": x.get("tgtcthue"), "thue": x.get("tgtthue"),
+            "ck": x.get("ttcktmai") or x.get("tgtcktmai") or 0, "phi": x.get("tgtphi") or 0,
+            "tong": x.get("tgtttbso"),
             "trang_thai": TTHAI.get(x.get("tthai"), x.get("tthai")),
+            "kq": TTXLY.get(x.get("ttxly"), x.get("ttxly") or ""),
+            "duyet": n.get("duyet", "Chưa duyệt"), "dv": bool(n.get("dv")), "ghi_chu": n.get("ghi_chu", ""),
             "file": f if os.path.exists(f) else ""})
-    rows.sort(key=lambda r: r["ngay"], reverse=True)
+    rows.sort(key=lambda r: r["ngay"])
     return rows
+
+
+@app.post("/api/note")
+def api_note():
+    d = request.json
+    notes = _notes(d["mst"])
+    for k in d["keys"]:
+        notes.setdefault(k, {}).update({kk: d[kk] for kk in ("duyet", "dv", "ghi_chu") if kk in d})
+    os.makedirs(os.path.dirname(_note_path(d["mst"])), exist_ok=True)
+    json.dump(notes, open(_note_path(d["mst"]), "w", encoding="utf-8"), ensure_ascii=False)
+    return jsonify(ok=True)
 
 
 CT = ["22", "23", "24", "25", "34", "35", "37", "38", "40", "43"]

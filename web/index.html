@@ -72,6 +72,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
     <div class="logo">TĐT</div>
     <div class="brand"><b>Thuế điện tử</b><small>Hóa đơn · Tờ khai · Giấy nộp tiền</small></div>
     <div class="hbtn">
+      <button onclick="checkUpd(true)">⟳ Kiểm tra cập nhật</button>
       <button onclick="openAcc()">👥 Quản lý MST</button>
       <button onclick="setOut()">⚙ Thư mục lưu</button>
       <button onclick="openDir()">📁 Mở thư mục lưu</button>
@@ -86,6 +87,11 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
   </div>
 </header>
 
+<div id="updBar" class="hide" style="background:#fff4d6;border-bottom:1px solid #f0d58a;padding:10px 20px;display:flex;gap:12px;align-items:center">
+  <span id="updTxt"></span><span class="sp" style="flex:1"></span>
+  <button class="btn g" id="updBtn" onclick="doUpd()">⬇ Cập nhật ngay</button>
+  <button class="btn" onclick="$('#updBar').classList.add('hide')">Để sau</button>
+</div>
 <main>
   <div class="card">
     <div class="row" style="justify-content:space-between">
@@ -337,7 +343,16 @@ let WAS=false;
 async function sendAns(){await api('/api/answer',{method:'POST',body:{text:$('#askIn').value}});closeM('mAsk')}
 $('#askIn').onkeydown=e=>e.key=='Enter'&&sendAns();
 
-loadCfg().then(()=>{poll();
+async function checkUpd(manual){try{const j=await (await api('/api/update/check')).json();
+  if(j.error){if(manual)alert('Không kiểm tra được cập nhật: '+j.error);return}
+  if(j.new){$('#updTxt').innerHTML=`🎉 Có <b>phiên bản mới ${j.latest}</b> (đang dùng ${j.current}).`;$('#updBar').classList.remove('hide')}
+  else if(manual)alert('Bạn đang dùng bản mới nhất ('+j.current+').')}catch(e){if(manual)alert('Lỗi: '+e)}}
+async function doUpd(){const r=await api('/api/update/install',{method:'POST'});
+  if(r.status==409)return alert((await r.json()).error);
+  $('#updBtn').disabled=true;const t=setInterval(async()=>{try{const s=await (await api('/api/update/status')).json();
+    $('#updTxt').textContent=s.msg+(s.state=='download'?` ${s.pct}%`:'');
+    if(s.state=='error'){clearInterval(t);$('#updBtn').disabled=false}}catch(e){clearInterval(t);$('#updTxt').textContent='Đang cài bản mới, ứng dụng sẽ tự mở lại...'}},700)}
+loadCfg().then(()=>{poll();checkUpd(false);
   if(CFG.version)$('.brand small').textContent='Phiên bản '+CFG.version+' · Hóa đơn · Tờ khai · Giấy nộp tiền';
   if(!CFG.accounts.length){openAcc();$('#accHint').classList.remove('hide')}});
 </script>

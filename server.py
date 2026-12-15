@@ -8,7 +8,8 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
+UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
 HOME = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -409,6 +410,81 @@ def api_export():
     bio.seek(0)
     return send_file(bio, as_attachment=True, download_name=f"{d.get('title', 'du_lieu')}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ================= tự cập nhật =================
+UPD = {"state": "", "pct": 0, "msg": ""}
+
+
+def _ver(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "0")[:3])
+
+
+def _latest():
+    import requests
+    r = requests.get(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest", timeout=15,
+                     headers={"Accept": "application/vnd.github+json", "User-Agent": "ThueDienTu"})
+    if r.status_code == 404:
+        raise RuntimeError("Không đọc được bản phát hành (kho mã đang để riêng tư?)")
+    r.raise_for_status()
+    j = r.json()
+    asset = next((a for a in j.get("assets", []) if a["name"].lower().endswith(".exe")), None)
+    return {"version": j["tag_name"].lstrip("v"), "notes": j.get("body") or "",
+            "url": asset and asset["browser_download_url"], "size": asset and asset["size"]}
+
+
+@app.get("/api/update/check")
+def api_update_check():
+    try:
+        l = _latest()
+    except Exception as e:
+        return jsonify(error=str(e), current=VERSION)
+    return jsonify(current=VERSION, latest=l["version"], notes=l["notes"],
+                   new=_ver(l["version"]) > _ver(VERSION) and bool(l["url"]))
+
+
+def _do_update():
+    import requests, subprocess, tempfile
+    try:
+        l = _latest()
+        UPD.update(state="download", pct=0, msg=f"Đang tải bản {l['version']}...")
+        fp = os.path.join(tempfile.gettempdir(), f"ThueDienTu-Setup-{l['version']}.exe")
+        with requests.get(l["url"], stream=True, timeout=60, headers={"User-Agent": "ThueDienTu"}) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("content-length") or l["size"] or 0)
+            done = 0
+            with open(fp + ".part", "wb") as f:
+                for chunk in r.iter_content(1 << 16):
+                    f.write(chunk)
+                    done += len(chunk)
+                    if total:
+                        UPD["pct"] = int(done * 100 / total)
+        os.replace(fp + ".part", fp)
+        UPD.update(state="install", pct=100, msg="Đang cài đặt, ứng dụng sẽ tự mở lại...")
+        if sys.platform != "win32":
+            raise RuntimeError("Chỉ cập nhật tự động trên Windows")
+        subprocess.Popen([fp, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER",
+                          "/CLOSEAPPLICATIONS"], close_fds=True,
+                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        time.sleep(2)
+        os._exit(0)  # thoát để bộ cài ghi đè file
+    except Exception as e:
+        UPD.update(state="error", msg=f"Cập nhật lỗi: {e}")
+
+
+@app.post("/api/update/install")
+def api_update_install():
+    if JOB.running:
+        return jsonify(error="Đang tải dữ liệu, chờ xong rồi cập nhật"), 409
+    if UPD["state"] in ("download", "install"):
+        return jsonify(ok=True)
+    threading.Thread(target=_do_update, daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.get("/api/update/status")
+def api_update_status():
+    return jsonify(UPD)
 
 
 # ================= khởi động =================

@@ -37,3 +37,5 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ThueDienTu.exe"; Tasks: deskt
 
 [Run]
 Filename: "{app}\ThueDienTu.exe"; Description: "Mở Thuế điện tử ngay"; Flags: nowait postinstall skipifsilent
+; Khi cập nhật tự động (cài im lặng) -> tự mở lại ứng dụng
+Filename: "{app}\ThueDienTu.exe"; Flags: nowait; Check: WizardSilent

@@ -229,7 +229,7 @@ function reloadCur(){({hd:loadHd,bk:loadBk,tk:loadTk,gnt:loadGnt}[CUR]||(()=>{})
 /* ---------- MST ---------- */
 async function loadCfg(){CFG=await (await api('/api/config')).json();
   SEL=SEL.filter(m=>CFG.accounts.some(a=>a.mst==m));
-  if(!SEL.length&&CFG.accounts.length)SEL=[CFG.accounts[0].mst];renderSel()}
+  if(!SEL.length)SEL=CFG.accounts.map(a=>a.mst);renderSel()}
 function renderSel(){localStorage.sel=JSON.stringify(SEL);
   const dd=$('#mselDd');dd.innerHTML='<div class="act"><button class="btn" onclick="selAll(1)">Chọn hết</button><button class="btn" onclick="selAll(0)">Bỏ chọn</button></div>'+
    CFG.accounts.map(a=>`<label><input type="checkbox" value="${a.mst}" ${SEL.includes(a.mst)?'checked':''}> ${a.mst} - ${a.ten||''}</label>`).join('');
@@ -271,7 +271,9 @@ function grid(id,cols,rows,title){
       :c.nofilter?'<th></th>':`<th><input data-i="${i}" placeholder="🔍"></th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
   el.querySelectorAll('.flt [data-i]').forEach(x=>{x.value=st.f[x.dataset.i]||'';x.oninput=x.onchange=()=>{st.f[x.dataset.i]=x.value;draw(id)}});
   el.querySelectorAll('thead tr:first-child th').forEach(th=>th.onclick=()=>{const i=+th.dataset.i;st.sort=st.sort&&st.sort[0]==i?[i,-st.sort[1]]:[i,1];draw(id)});
-  draw(id)}
+  draw(id);
+  if(!SEL.length)$('#'+id+'_c').innerHTML='<b style="color:#c62828">⚠ Chưa chọn MST – bấm ô "1. Mã số thuế" ở trên để tích chọn.</b>';
+  else if(!rows.length)$('#'+id+'_c').innerHTML='<b style="color:#c62828">Chưa có dữ liệu – bấm nút tải màu xanh (hoặc tab "Tải dữ liệu"), hoặc bỏ tích "Lọc bảng theo ngày".</b>'}
 function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every((col,i)=>{const f=(st.f[i]||'').toLowerCase();if(!f)return true;
     const v=String(col.v?col.v(row):row[col.k]??'').toLowerCase();return col.opts?v==f:v.includes(f)}));
   if(st.sort){const[i,d]=st.sort,k=c[i].k;r=[...r].sort((a,b)=>{const x=a[k]??'',y=b[k]??'';return (typeof x=='number'&&typeof y=='number'?x-y:String(x).localeCompare(String(y)))*d})}
@@ -329,8 +331,9 @@ async function poll(){clearTimeout(POLL);const j=await (await api('/api/job?sinc
   if(j.log){const l=$('#log');l.textContent+=j.log;l.scrollTop=l.scrollHeight}
   $('#jobStatus').textContent=j.status||'';$('#btnRun').disabled=j.running;
   $('#jobbar').style.display=j.running&&CUR!='tai'?'block':'none';$('#jobbar').textContent='⏳ '+j.status;
-  if(j.question&&!$('#mAsk').classList.contains('on')){$('#askTxt').textContent=j.question;$('#askIn').value='';$('#mAsk').classList.add('on');$('#askIn').focus()}
-  if(j.running)POLL=setTimeout(poll,800);else reloadCur()}
+  if(j.question&&!$('#mAsk').classList.contains('on')){if(j.question.startsWith('CAPTCHA_SVG:')){$('#askTxt').innerHTML='Nhập mã captcha trong hình (chỉ cần vài lần, sau đó ứng dụng tự học):<div style="background:#fff;border:1px solid #ccc;margin-top:8px;display:inline-block">'+j.question.slice(12).replace(/<script/gi,'')+'</div>'}else $('#askTxt').textContent=j.question;$('#askIn').value='';$('#mAsk').classList.add('on');$('#askIn').focus()}
+  if(j.running)POLL=setTimeout(poll,800);else{reloadCur();if(WAS&&j.status)alert('Tải xong: '+j.status+'\nXem chi tiết ở khung nhật ký tab "Tải dữ liệu".')}WAS=j.running}
+let WAS=false;
 async function sendAns(){await api('/api/answer',{method:'POST',body:{text:$('#askIn').value}});closeM('mAsk')}
 $('#askIn').onkeydown=e=>e.key=='Enter'&&sendAns();
 

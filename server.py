@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
 HOME = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -19,6 +19,7 @@ else:
     DATA = os.path.join(os.path.expanduser("~"), ".thuedientu")
 os.makedirs(DATA, exist_ok=True)
 os.environ["THUEDIENTU_DATA"] = DATA
+os.environ["THUEDIENTU_GUI"] = "1"
 CFG = os.path.join(DATA, "tai_khoan.json")
 PROFILES = os.path.join(DATA, "profiles")
 DEFAULT_OUT = os.path.join(os.path.expanduser("~"), "Documents", "ThueDienTu")

@@ -26,15 +26,31 @@ new_session()
 
 def login(user, pwd, tries=5):
     for i in range(tries):
-        c = S.get(f"{BASE}/captcha", timeout=30).json()
+        try:
+            rc = S.get(f"{BASE}/captcha", timeout=30)
+        except requests.RequestException as e:
+            raise RuntimeError(f"Không kết nối được {BASE} ({e.__class__.__name__}). "
+                               "Kiểm tra mạng/tường lửa/VPN, thử mở https://hoadondientu.gdt.gov.vn bằng trình duyệt.")
+        if not rc.ok:
+            print(f"Lấy captcha lỗi HTTP {rc.status_code}: {rc.text[:200]}")
+            time.sleep(2)
+            continue
+        c = rc.json()
         code = captcha.solve(c["content"])
+        print(f"Lần {i+1}: captcha = {code}")
         r = S.post(f"{BASE}/security-taxpayer/authenticate", timeout=30,
                    json={"username": user, "password": pwd, "cvalue": code, "ckey": c["key"]})
-        if r.ok and "token" in r.json():
+        try:
+            ok = r.ok and "token" in r.json()
+        except ValueError:
+            ok = False
+        if ok:
             S.headers["Authorization"] = "Bearer " + r.json()["token"]
             print(f"Đăng nhập OK (captcha: {code})")
             return
-        print(f"Lần {i+1} lỗi: {r.text[:200]}")
+        print(f"Lần {i+1} lỗi HTTP {r.status_code}: {r.text[:300]}")
+        if "mật khẩu" in r.text.lower() or "password" in r.text.lower():
+            raise RuntimeError("Sai tên đăng nhập hoặc mật khẩu hóa đơn – sửa trong Quản lý MST.")
         time.sleep(1)
     raise RuntimeError("Đăng nhập hóa đơn thất bại (sai MK hoặc captcha).")
 

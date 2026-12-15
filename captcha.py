@@ -33,10 +33,14 @@ def solve(svg, interactive=True):
     if any(s not in _map for s in sigs):
         if not interactive:
             return None
-        path = os.path.join(os.path.dirname(MAP_FILE), "captcha_chua_biet.svg")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w", encoding="utf-8").write(svg)
-        ans = input(f"Captcha lạ, mở {path} và nhập mã ({len(sigs)} ký tự): ").strip()
+        print(f"Captcha có ký tự chưa biết ({sum(s not in _map for s in sigs)}/{len(sigs)}) -> hỏi người dùng")
+        if os.environ.get("THUEDIENTU_GUI"):
+            ans = input("CAPTCHA_SVG:" + svg).strip()
+        else:
+            path = os.path.join(os.path.dirname(MAP_FILE), "captcha_chua_biet.svg")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w", encoding="utf-8").write(svg)
+            ans = input(f"Captcha lạ, mở {path} và nhập mã ({len(sigs)} ký tự): ").strip()
         if len(ans) == len(sigs):
             for s, c in zip(sigs, ans):
                 _map[s] = c

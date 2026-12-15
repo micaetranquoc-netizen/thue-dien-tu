@@ -1,0 +1,477 @@
+"""Ứng dụng Thuế điện tử (giao diện web chạy trong cửa sổ riêng).
+Chạy: python server.py"""
+import builtins, glob, io, json, logging, os, re, sys, threading, time, traceback, zipfile
+from argparse import Namespace
+import xml.etree.ElementTree as ET
+
+from flask import Flask, jsonify, request, send_file, abort
+import keyring
+
+APP = "ThueDienTu"
+VERSION = "1.0.0"
+FROZEN = getattr(sys, "frozen", False)
+# HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
+HOME = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HOME)
+if sys.platform == "win32":
+    DATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP)
+else:
+    DATA = os.path.join(os.path.expanduser("~"), ".thuedientu")
+os.makedirs(DATA, exist_ok=True)
+os.environ["THUEDIENTU_DATA"] = DATA
+CFG = os.path.join(DATA, "tai_khoan.json")
+PROFILES = os.path.join(DATA, "profiles")
+DEFAULT_OUT = os.path.join(os.path.expanduser("~"), "Documents", "ThueDienTu")
+
+# Ứng dụng không có cửa sổ console -> stdout/stderr có thể là None
+if sys.stdout is None or sys.stderr is None:
+    _f = open(os.path.join(DATA, "app.log"), "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stdout or _f
+    sys.stderr = sys.stderr or _f
+
+
+def _free_port():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+PORT = int(os.environ.get("THUEDIENTU_PORT", 0)) or _free_port()
+
+app = Flask(__name__, static_folder=os.path.join(HOME, "web"), static_url_path="/static")
+logging.getLogger("werkzeug").setLevel(logging.ERROR)
+
+
+# ================= cấu hình / tài khoản =================
+def load_cfg():
+    if os.path.exists(CFG):
+        return json.load(open(CFG, encoding="utf-8"))
+    return {"accounts": [], "out": DEFAULT_OUT}
+
+
+def save_cfg(c):
+    json.dump(c, open(CFG, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+
+
+def set_pw(kind, user, pw):
+    if pw:
+        keyring.set_password(APP, f"{kind}:{user}", pw)
+
+
+def get_pw(kind, user):
+    try:
+        return keyring.get_password(APP, f"{kind}:{user}") or ""
+    except Exception:
+        return ""
+
+
+def out_dir():
+    return load_cfg().get("out") or DEFAULT_OUT
+
+
+@app.get("/")
+def index():
+    return send_file(os.path.join(HOME, "web", "index.html"))
+
+
+@app.get("/api/config")
+def api_config():
+    c = load_cfg()
+    accs = [{**a, "co_mk_hd": bool(get_pw("hd", a["mst"])),
+             "co_mk_etax": bool(get_pw("etax", a.get("etax_user", "")))} for a in c["accounts"]]
+    return jsonify({"accounts": accs, "out": c.get("out") or DEFAULT_OUT, "version": VERSION})
+
+
+@app.post("/api/account")
+def api_account_save():
+    d = request.json
+    c = load_cfg()
+    mst = d["mst"].strip()
+    if not mst:
+        abort(400)
+    acc = {"mst": mst, "ten": d.get("ten", "").strip(),
+           "etax_user": d.get("etax_user", "").strip() or f"{mst}-QL"}
+    set_pw("hd", mst, d.get("hd_pw", ""))
+    set_pw("etax", acc["etax_user"], d.get("etax_pw", ""))
+    old = d.get("old_mst") or mst
+    c["accounts"] = [a for a in c["accounts"] if a["mst"] != old]
+    c["accounts"].append(acc)
+    c["accounts"].sort(key=lambda a: a["mst"])
+    save_cfg(c)
+    return jsonify(ok=True)
+
+
+@app.delete("/api/account/<mst>")
+def api_account_del(mst):
+    c = load_cfg()
+    for a in [a for a in c["accounts"] if a["mst"] == mst]:
+        for k, u in (("hd", a["mst"]), ("etax", a.get("etax_user", ""))):
+            try:
+                keyring.delete_password(APP, f"{k}:{u}")
+            except Exception:
+                pass
+    c["accounts"] = [a for a in c["accounts"] if a["mst"] != mst]
+    save_cfg(c)
+    return jsonify(ok=True)
+
+
+@app.post("/api/out")
+def api_out():
+    c = load_cfg()
+    c["out"] = request.json["out"]
+    save_cfg(c)
+    return jsonify(ok=True)
+
+
+@app.post("/api/open")
+def api_open():
+    p = request.json.get("path") or out_dir()
+    if not os.path.abspath(p).startswith(os.path.abspath(out_dir())):
+        p = out_dir()
+    os.makedirs(p, exist_ok=True)
+    if sys.platform == "win32":
+        os.startfile(p)
+    elif sys.platform == "darwin":
+        os.system(f'open "{p}"')
+    else:
+        os.system(f'xdg-open "{p}"')
+    return jsonify(ok=True)
+
+
+@app.get("/api/file")
+def api_file():
+    p = os.path.abspath(request.args["path"])
+    if not p.startswith(os.path.abspath(out_dir())) or not os.path.isfile(p):
+        abort(404)
+    return send_file(p, as_attachment=request.args.get("dl") == "1")
+
+
+# ================= tiến trình tải (job) =================
+class Job:
+    def __init__(self):
+        self.running = False
+        self.log = []
+        self.question = None
+        self.answer = None
+        self.status = ""
+        self.lock = threading.Lock()
+
+    def write(self, s):
+        with self.lock:
+            self.log.append(s)
+
+    def flush(self):
+        pass
+
+    def ask(self, prompt=""):
+        self.answer = None
+        self.question = prompt
+        while self.answer is None:
+            time.sleep(0.2)
+        self.question = None
+        return self.answer
+
+
+JOB = Job()
+_real_stdout = sys.stdout
+
+
+@app.get("/api/job")
+def api_job():
+    since = int(request.args.get("since", 0))
+    with JOB.lock:
+        lines = JOB.log[since:]
+        n = len(JOB.log)
+    return jsonify(running=JOB.running, log="".join(lines), next=n,
+                   question=JOB.question, status=JOB.status)
+
+
+@app.post("/api/answer")
+def api_answer():
+    JOB.answer = request.json.get("text", "")
+    return jsonify(ok=True)
+
+
+@app.post("/api/job")
+def api_job_start():
+    if JOB.running:
+        return jsonify(error="Đang có tiến trình chạy"), 409
+    d = request.json
+    JOB.running, JOB.log, JOB.status = True, [], "Bắt đầu"
+    threading.Thread(target=worker, args=(d,), daemon=True).start()
+    return jsonify(ok=True)
+
+
+def worker(d):
+    sys.stdout = sys.stderr = JOB
+    builtins.input = JOB.ask
+    c = load_cfg()
+    out = c.get("out") or DEFAULT_OUT
+    accs = [a for a in c["accounts"] if a["mst"] in d["msts"]]
+    jobs, tu, den = set(d["jobs"]), d["tu"], d["den"]
+    loi = []
+    try:
+        for n, a in enumerate(accs, 1):
+            mst = a["mst"]
+            goc = os.path.join(out, mst)
+            JOB.status = f"[{n}/{len(accs)}] {mst}"
+            print(f"\n{'=' * 60}\n {mst}  {a.get('ten', '')}\n{'=' * 60}")
+            if jobs & {"mua", "ban"}:
+                import tai_hoa_don
+                pw, da = get_pw("hd", mst), False
+                if not pw:
+                    loi.append(f"{mst}: chưa lưu mật khẩu hóa đơn")
+                for loai in ("mua", "ban"):
+                    if loai not in jobs or not pw:
+                        continue
+                    print(f"\n>>> Hóa đơn {loai.upper()}")
+                    try:
+                        tai_hoa_don.run(Namespace(user=mst, tu=tu, den=den, loai=loai, khong_xml=not d.get("xml", True),
+                                                  out=os.path.join(goc, "hoa_don"), skip_login=da), pw)
+                        da = True
+                    except Exception as e:
+                        traceback.print_exc()
+                        loi.append(f"{mst} HĐ {loai}: {e}")
+            lk = [k for k in ("tokhai", "gnt") if k in jobs]
+            if lk:
+                import tai_to_khai
+                try:
+                    tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, loai=lk, an=d.get("an", False),
+                                              out=os.path.join(goc, "to_khai"), profile=os.path.join(PROFILES, mst)),
+                                    get_pw("etax", a["etax_user"]))
+                except Exception as e:
+                    traceback.print_exc()
+                    loi.append(f"{mst} eTax: {e}")
+        print("\n✔ HOÀN TẤT" + ("" if not loi else "\nLỗi:\n  " + "\n  ".join(loi)))
+    finally:
+        JOB.status = "Xong" if not loi else f"Xong ({len(loi)} lỗi)"
+        JOB.running = False
+        sys.stdout = sys.stderr = _real_stdout
+
+
+# ================= đọc dữ liệu đã tải =================
+TTHAI = {1: "Hóa đơn mới", 2: "Thay thế", 3: "Điều chỉnh", 4: "Bị thay thế", 5: "Bị điều chỉnh", 6: "Đã hủy"}
+
+
+def invoices(mst, loai):
+    p = os.path.join(out_dir(), mst, "hoa_don", f"danh_sach_{loai}.json")
+    if not os.path.exists(p):
+        return []
+    xml_dir = os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}")
+    rows = []
+    for x in json.load(open(p, encoding="utf-8")):
+        f = os.path.join(xml_dir, f"{x.get('nbmst')}_{x.get('khmshdon')}{x.get('khhdon')}_{x.get('shdon')}.zip")
+        rows.append({
+            "ky_hieu": f"{x.get('khmshdon', '')}{x.get('khhdon', '')}", "so": x.get("shdon"),
+            "ngay": (x.get("tdlap") or "")[:10], "mst_ban": x.get("nbmst"), "ten_ban": x.get("nbten"),
+            "mst_mua": x.get("nmmst"), "ten_mua": x.get("nmten"),
+            "chua_thue": x.get("tgtcthue"), "thue": x.get("tgtthue"), "tong": x.get("tgtttbso"),
+            "trang_thai": TTHAI.get(x.get("tthai"), x.get("tthai")),
+            "file": f if os.path.exists(f) else ""})
+    rows.sort(key=lambda r: r["ngay"], reverse=True)
+    return rows
+
+
+CT = ["22", "23", "24", "25", "34", "35", "37", "38", "40", "43"]
+
+
+def _xml_texts(path):
+    """Trả về list (tên, bytes) các XML trong file .xml hoặc .zip."""
+    try:
+        if path.lower().endswith(".zip"):
+            with zipfile.ZipFile(path) as z:
+                return [(n, z.read(n)) for n in z.namelist() if n.lower().endswith(".xml")]
+        if path.lower().endswith(".xml"):
+            return [(path, open(path, "rb").read())]
+    except Exception:
+        pass
+    return []
+
+
+def _root(data):
+    r = ET.fromstring(data)
+    for e in r.iter():
+        if isinstance(e.tag, str):
+            e.tag = e.tag.split("}", 1)[-1]
+    return r
+
+
+def _first(r, *names):
+    for n in names:
+        for e in r.iter(n):
+            if e.text and e.text.strip():
+                return e.text.strip()
+    return ""
+
+
+def _num(s):
+    try:
+        return float(str(s).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def to_khai(mst):
+    d = os.path.join(out_dir(), mst, "to_khai", "tokhai")
+    rows = []
+    for f in sorted(glob.glob(os.path.join(d, "*"))):
+        base = {"file": f, "ten_file": os.path.basename(f)}
+        xs = _xml_texts(f)
+        if not xs:
+            rows.append({**base, "to_khai": os.path.basename(f)})
+            continue
+        for _, data in xs:
+            try:
+                r = _root(data)
+            except Exception:
+                continue
+            ma, ten = _first(r, "maTKhai"), _first(r, "tenTKhai")
+            kieu, ky = _first(r, "kieuKy"), _first(r, "kyKKhai")
+            loai = _first(r, "loaiTKhai")
+            row = {**base, "to_khai": f"{_first(r, 'mauTKhai') or ma} - {ten}".strip(" -"),
+                   "ky": ky, "kieu_ky": kieu,
+                   "loai": {"C": "Chính thức", "B": "Bổ sung"}.get(loai, loai),
+                   "lan": _first(r, "soLan"), "ngay_lap": _first(r, "ngayLapTKhai", "ngayKy")}
+            for c in CT:
+                row[f"ct{c}"] = _num(_first(r, f"ct{c}"))
+            rows.append(row)
+    rows.sort(key=lambda r: r.get("ngay_lap") or "", reverse=True)
+    return rows
+
+
+def gnt(mst):
+    d = os.path.join(out_dir(), mst, "to_khai", "gnt")
+    rows = []
+    for f in sorted(glob.glob(os.path.join(d, "*"))):
+        row = {"file": f, "ten_file": os.path.basename(f),
+               "ngay_tai": time.strftime("%d/%m/%Y", time.localtime(os.path.getmtime(f)))}
+        for _, data in _xml_texts(f)[:1]:
+            try:
+                r = _root(data)
+                row.update({
+                    "so_ct": _first(r, "SoGNT", "soGNT", "SoCTu", "soCTu", "SoChungTu"),
+                    "ngay_nop": _first(r, "NgayNop", "ngayNop", "NgayCTu", "ngayCTu", "NgayLap"),
+                    "ngan_hang": _first(r, "TenNH", "tenNH", "TenNHang", "NganHang"),
+                    "noi_dung": _first(r, "NoiDung", "noiDung", "NDungNop", "TenTMuc"),
+                    "so_tien": _num(_first(r, "TongTien", "tongTien", "SoTien", "soTien", "TongSoTien"))})
+            except Exception:
+                pass
+        rows.append(row)
+    return rows
+
+
+@app.get("/api/data/<kind>")
+def api_data(kind):
+    mst = request.args["mst"]
+    if kind == "invoices":
+        return jsonify(invoices(mst, request.args.get("loai", "mua")))
+    if kind == "tokhai":
+        return jsonify(to_khai(mst))
+    if kind == "gnt":
+        return jsonify(gnt(mst))
+    if kind == "bangke":
+        from bang_ke import doc_thu_muc
+        d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{request.args.get('loai', 'mua')}")
+        return jsonify(doc_thu_muc(d) if os.path.isdir(d) else [])
+    abort(404)
+
+
+@app.post("/api/export")
+def api_export():
+    """Nhận {title, cols:[[key,label]], rows} -> trả file Excel."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    d = request.json
+    wb = Workbook()
+    ws = wb.active
+    ws.title = d.get("title", "Dữ liệu")[:30]
+    ws.append([c[1] for c in d["cols"]])
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="1F4E9A")
+    for r in d["rows"]:
+        ws.append([r.get(c[0]) for c in d["cols"]])
+    for i, c in enumerate(d["cols"], 1):
+        ws.column_dimensions[get_column_letter(i)].width = max(10, min(50, len(c[1]) + 6))
+        if any(isinstance(r.get(c[0]), (int, float)) for r in d["rows"]):
+            for cell in ws.iter_cols(min_col=i, max_col=i, min_row=2):
+                for x in cell:
+                    x.number_format = "#,##0"
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    bio = io.BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    return send_file(bio, as_attachment=True, download_name=f"{d.get('title', 'du_lieu')}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ================= khởi động =================
+def selftest():
+    """Kiểm tra bản đóng gói có đủ thư viện (dùng khi build)."""
+    import ddddocr, openpyxl, requests, captcha, bang_ke, tai_hoa_don, tai_to_khai  # noqa
+    from playwright._impl._driver import compute_driver_executable
+    drv = compute_driver_executable()
+    drv = drv[0] if isinstance(drv, tuple) else drv
+    assert os.path.exists(drv), f"thiếu playwright driver: {drv}"
+    assert os.path.exists(os.path.join(HOME, "web", "index.html")), "thiếu web/index.html"
+    assert captcha._map, "thiếu captcha_map.json"
+    ocr = ddddocr.DdddOcr(show_ad=False)
+    import base64
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    ocr.classification(png)
+    import keyring
+    keyring.get_keyring()
+    t = threading.Thread(target=lambda: app.run(port=PORT), daemon=True)
+    t.start()
+    time.sleep(2)
+    import urllib.request
+    html = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/").read().decode()
+    assert "Thuế điện tử" in html
+    json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/config").read())
+    if "--browser" in sys.argv:  # thử mở Edge qua Playwright trong bản đóng gói
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(channel="msedge", headless=True)
+            p = b.new_page()
+            p.set_content("<title>ok</title>")
+            assert p.title() == "ok"
+            b.close()
+        print("Edge OK")
+    with open(os.path.join(DATA, "selftest.txt"), "w") as f:
+        f.write("OK")
+    print("SELFTEST OK")
+
+
+def main():
+    threading.Thread(target=lambda: app.run(port=PORT, threaded=True), daemon=True).start()
+    time.sleep(1)
+    url = f"http://127.0.0.1:{PORT}/"
+    try:
+        import webview
+        webview.create_window(f"Thuế điện tử {VERSION}", url, width=1400, height=860, maximized=True)
+        webview.start()
+    except ImportError:
+        import webbrowser
+        webbrowser.open(url)
+        print("Đang chạy tại", url, "- đóng cửa sổ này để thoát.")
+        while True:
+            time.sleep(3600)
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        try:
+            selftest()
+            os._exit(0)
+        except Exception:
+            traceback.print_exc()
+            os._exit(1)
+    if "--no-window" in sys.argv:
+        app.run(port=PORT)
+    else:
+        main()

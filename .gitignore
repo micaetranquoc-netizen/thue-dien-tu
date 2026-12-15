@@ -1,0 +1,10 @@
+__pycache__/
+build/
+dist/
+*.spec
+ket_qua/
+hoa_don/
+to_khai/
+profiles/
+tai_khoan.json
+*.zip

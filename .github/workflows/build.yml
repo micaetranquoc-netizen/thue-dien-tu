@@ -1,0 +1,57 @@
+name: Build Windows installer
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Install Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Set version
+        shell: bash
+        run: |
+          V=$(python -c "import re;print(re.search(r'VERSION = \"(.+?)\"', open('server.py',encoding='utf-8').read()).group(1))")
+          echo "APP_VERSION=$V" >> $GITHUB_ENV
+      - name: Build
+        run: ./build.ps1
+      - name: Selftest bản đóng gói
+        run: |
+          $p = Start-Process -FilePath "dist\ThueDienTu\ThueDienTu.exe" -ArgumentList "--selftest","--browser" -PassThru -Wait
+          Get-Content "$env:APPDATA\ThueDienTu\app.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0 -or -not (Test-Path "$env:APPDATA\ThueDienTu\selftest.txt")) { throw "Selftest failed ($($p.ExitCode))" }
+          Write-Host "Selftest OK"
+      - name: Test cài đặt im lặng
+        run: |
+          $setup = Get-ChildItem dist\ThueDienTu-Setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /TASKS=desktopicon" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\ThueDienTu\ThueDienTu.exe"
+          if (-not (Test-Path $exe)) { throw "Không thấy $exe sau khi cài" }
+          Remove-Item "$env:APPDATA\ThueDienTu\selftest.txt" -ErrorAction SilentlyContinue
+          $p = Start-Process $exe -ArgumentList "--selftest" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Selftest sau cài đặt lỗi" }
+          Write-Host "Install OK: $exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThueDienTu-Setup
+          path: dist/ThueDienTu-Setup-*.exe
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ThueDienTu-Setup-*.exe

@@ -1,0 +1,7 @@
+requests
+openpyxl
+flask
+keyring
+ddddocr
+playwright
+pywebview

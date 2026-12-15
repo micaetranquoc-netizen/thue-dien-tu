@@ -500,7 +500,7 @@ def _do_update():
         if sys.platform != "win32":
             raise RuntimeError("Chỉ cập nhật tự động trên Windows")
         subprocess.Popen([fp, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER",
-                          "/CLOSEAPPLICATIONS"], close_fds=True,
+                          "/CLOSEAPPLICATIONS", "/UPDATE"], close_fds=True,
                          creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
         time.sleep(2)
         os._exit(0)  # thoát để bộ cài ghi đè file

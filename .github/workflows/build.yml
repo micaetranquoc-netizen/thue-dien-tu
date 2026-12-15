@@ -11,6 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,18 +33,21 @@ jobs:
         run: ./build.ps1
       - name: Selftest bản đóng gói
         run: |
-          $p = Start-Process -FilePath "dist\ThueDienTu\ThueDienTu.exe" -ArgumentList "--selftest","--browser" -PassThru -Wait
+          $p = Start-Process -FilePath "dist\ThueDienTu\ThueDienTu.exe" -ArgumentList "--selftest","--browser" -PassThru
+          if (-not $p.WaitForExit(300000)) { throw "Selftest quá 5 phút" }
           Get-Content "$env:APPDATA\ThueDienTu\app.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0 -or -not (Test-Path "$env:APPDATA\ThueDienTu\selftest.txt")) { throw "Selftest failed ($($p.ExitCode))" }
           Write-Host "Selftest OK"
       - name: Test cài đặt im lặng
         run: |
           $setup = Get-ChildItem dist\ThueDienTu-Setup-*.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /TASKS=desktopicon" -Wait
+          $s = Start-Process $setup.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /TASKS=desktopicon" -PassThru
+          if (-not $s.WaitForExit(300000)) { throw "Cài đặt quá 5 phút" }
           $exe = "$env:LOCALAPPDATA\Programs\ThueDienTu\ThueDienTu.exe"
           if (-not (Test-Path $exe)) { throw "Không thấy $exe sau khi cài" }
           Remove-Item "$env:APPDATA\ThueDienTu\selftest.txt" -ErrorAction SilentlyContinue
-          $p = Start-Process $exe -ArgumentList "--selftest" -PassThru -Wait
+          $p = Start-Process $exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(180000)) { throw "Selftest sau cài đặt quá 3 phút" }
           if ($p.ExitCode -ne 0) { throw "Selftest sau cài đặt lỗi" }
           Write-Host "Install OK: $exe"
       - uses: actions/upload-artifact@v4

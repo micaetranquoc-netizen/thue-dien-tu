@@ -12,7 +12,9 @@ try:
     print("số phần tử dangNhapLDAP:", els.count(), [e.is_visible() for e in els.all()])
     print("JS dangNhapLDAP:", p.evaluate("()=>typeof dangNhapLDAP=='function'?dangNhapLDAP.toString().slice(0,1500):'none'"))
     p.locator("[onclick*='dangNhapLDAP']:visible").first.click()
-    p.wait_for_timeout(3000)
+    p.wait_for_timeout(1000)
+    d.chon_doi_tuong("0101234567-QL")
+    p.wait_for_timeout(2000)
     print("modalLdap class:", p.evaluate("()=>{const m=document.getElementById('modalLdap');return m?m.className+' display='+getComputedStyle(m).display:'none'}"))
     for n in ("tenDN", "matKhau", "captcha"):
         l = p.locator(f"#modalLdap input[name='{n}']")

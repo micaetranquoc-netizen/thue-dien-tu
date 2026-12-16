@@ -83,6 +83,18 @@ class Dvc:
                               " #modalMST button.btn-primary").first.click()
             self.page.wait_for_timeout(2500)
 
+    def chon_doi_tuong(self, user):
+        """Hộp 'Đối tượng đăng nhập': chọn Doanh nghiệp (hoặc Cá nhân nếu tài khoản không có -QL)."""
+        p = self.page
+        ten = "Doanh nghiệp" if ("-" in user or len(user.split("-")[0]) >= 10) else "Cá nhân"
+        try:
+            o = p.locator(".modal.show").get_by_text(ten, exact=True)
+            o.first.wait_for(state="visible", timeout=5000)
+            o.first.click()
+            p.wait_for_timeout(1500)
+        except Exception:
+            pass
+
     def dang_nhap(self, user, pwd, tries=6):
         if self.da_dang_nhap():
             print("Đã đăng nhập sẵn (phiên cũ)")
@@ -93,6 +105,7 @@ class Dvc:
             p.wait_for_timeout(1200)
             try:
                 p.locator("[onclick*='dangNhapLDAP']:visible").first.click()
+                self.chon_doi_tuong(user)
                 modal = p.locator("#modalLdap")
                 modal.locator("input[name='tenDN']").wait_for(state="visible", timeout=10000)
                 modal.locator("input[name='tenDN']").fill(user)

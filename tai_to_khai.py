@@ -1,168 +1,287 @@
-"""Tải tờ khai & giấy nộp tiền từ thuedientu.gdt.gov.vn (eTax doanh nghiệp).
-Tự đăng nhập + tự giải captcha ảnh (ddddocr), mở trang tra cứu, lọc theo ngày, tải mọi file.
-Nếu không tự tìm được menu/ô nhập: script dừng, bạn bấm tay tới trang kết quả rồi Enter -> script tải hết.
+"""Tải danh sách hồ sơ/tờ khai đã nộp từ dichvucong.gdt.gov.vn (Cổng dịch vụ công thuế, 2026).
 
-  pip install playwright ddddocr && playwright install chromium
-  python tai_to_khai.py -u 0101234567-QL --tu 01/01/2026 --den 30/11/2026 --loai tokhai gnt
+Luồng: mở Edge (giữ phiên theo từng MST) -> đăng nhập "tài khoản Thuế điện tử"
+(tên đăng nhập, mật khẩu, captcha ảnh đọc bằng OCR) -> Tra cứu hồ sơ (/tthc/tchs)
+-> điền khoảng ngày + mã xác nhận -> đọc bảng kết quả (mọi trang) -> tải file đính kèm nếu có.
+Không tự làm được bước nào thì hiện cửa sổ Edge và nhờ người dùng thao tác rồi bấm Gửi.
+
+  python tai_to_khai.py -u 0101234567-QL --tu 01/01/2026 --den 30/11/2026
 """
-import argparse, getpass, os, re, time
-import ddddocr
-from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+import argparse, getpass, json, os, re, time
+from datetime import datetime
 
-URL = "https://thuedientu.gdt.gov.vn/etaxnnt/Request"
-ocr = ddddocr.DdddOcr(show_ad=False)
+import captcha
 
-MENU = {  # loại -> (menu cha, menu con) theo chữ hiển thị trên eTax
-    "tokhai": (["Tra cứu", "Khai thuế"], ["Tra cứu tờ khai"]),
-    "gnt": (["Tra cứu", "Nộp thuế"], ["Tra cứu chứng từ", "Tra cứu giấy nộp tiền", "Tra cứu GNT"]),
-}
+BASE = "https://dichvucong.gdt.gov.vn/tthc/"
+DATA = os.environ.get("THUEDIENTU_DATA") or os.path.join(os.path.expanduser("~"), ".thuedientu")
 
 
-def frames(page):
-    return [page.main_frame] + [f for f in page.frames if f != page.main_frame]
-
-
-def click_text(page, texts, timeout=4000):
-    for t in texts:
-        for f in frames(page):
-            loc = f.get_by_text(t, exact=False)
+class Dvc:
+    def __init__(self, profile, an=True):
+        from playwright.sync_api import sync_playwright
+        self.pw = sync_playwright().start()
+        args = ["--disable-blink-features=AutomationControlled"]
+        if an:
+            args.append("--window-position=-32000,-32000")
+        self.ctx, last = None, None
+        for ch in ("msedge", "chrome", None):
             try:
-                if loc.count():
-                    loc.first.click(timeout=timeout)
-                    page.wait_for_timeout(1500)
-                    return True
+                self.ctx = self.pw.chromium.launch_persistent_context(
+                    profile, headless=False, args=args, accept_downloads=True, locale="vi-VN",
+                    viewport={"width": 1366, "height": 900}, **({"channel": ch} if ch else {}))
+                break
+            except Exception as e:
+                last = e
+        if not self.ctx:
+            self.pw.stop()
+            raise RuntimeError(f"Không mở được Edge/Chrome: {last}")
+        self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        # chỉ dùng 1 tab (trang báo lỗi nếu mở nhiều tab)
+        for p in self.ctx.pages[1:]:
+            p.close()
+
+    def close(self):
+        for f in (lambda: self.ctx.close(), lambda: self.pw.stop()):
+            try:
+                f()
             except Exception:
                 pass
-    return False
 
+    def show(self):
+        """Đưa cửa sổ Edge ra giữa màn hình để người dùng thao tác."""
+        try:
+            s = self.ctx.new_cdp_session(self.page)
+            w = s.send("Browser.getWindowForTarget")["windowId"]
+            s.send("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "normal"}})
+            s.send("Browser.setWindowBounds", {"windowId": w, "bounds": {"left": 60, "top": 40,
+                                                                         "width": 1366, "height": 900}})
+        except Exception:
+            pass
+        self.page.bring_to_front()
 
-def find(page, selector):
-    for f in frames(page):
-        loc = f.locator(selector)
-        if loc.count() and loc.first.is_visible():
-            return loc.first
-    return None
+    def nho_nguoi_dung(self, viec):
+        self.show()
+        input(f"{viec}\nLàm xong trên cửa sổ Edge vừa hiện ra rồi bấm Gửi.")
 
+    def ocr_img(self, loc):
+        return (captcha.ocr(loc.screenshot()) or "").strip()
 
-def login(page, user, pwd, tries=6):
-    page.goto(URL, wait_until="domcontentloaded")
-    click_text(page, ["Doanh nghiệp", "Người nộp thuế là tổ chức"])
-    click_text(page, ["Đăng nhập"])
-    for i in range(tries):
-        u, p = find(page, "input[type=text]:visible"), find(page, "input[type=password]:visible")
-        img = find(page, "img[src*='aptcha' i], img[src*='safecode' i], img[id*='aptcha' i], img[src*='verif' i]")
-        if not (u and p):
-            print("Không thấy form đăng nhập -> coi như đã đăng nhập sẵn (phiên cũ)")
+    # ---------------- đăng nhập ----------------
+    def da_dang_nhap(self):
+        self.page.goto(BASE + "tchs", wait_until="domcontentloaded", timeout=60000)
+        self.page.wait_for_timeout(1500)
+        return "login" not in self.page.url
+
+    def chon_mst(self, mst):
+        m = self.page.locator("#modalMST select[name='chooseMst']")
+        if m.count() and m.first.is_visible():
+            opts = m.first.evaluate("e=>[...e.options].map(o=>o.value)")
+            v = next((o for o in opts if mst.split("-")[0] in o), opts[0] if opts else None)
+            if v:
+                m.first.select_option(v)
+            self.page.locator("#modalMST button:has-text('Xác nhận'), #modalMST button:has-text('Đồng ý'),"
+                              " #modalMST button.btn-primary").first.click()
+            self.page.wait_for_timeout(2500)
+
+    def dang_nhap(self, user, pwd, tries=6):
+        if self.da_dang_nhap():
+            print("Đã đăng nhập sẵn (phiên cũ)")
             return
-        u.fill(user); p.fill(pwd)
-        if img:
-            code = ocr.classification(img.screenshot())
-            cap = find(page, "input[name*='code' i]:visible, input[id*='code' i]:visible, "
-                             "input[name*='aptcha' i]:visible, input[placeholder*='mã' i]:visible")
-            if cap:
-                cap.fill(code)
-            print(f"Captcha đoán: {code}")
-        btn = find(page, "input[type=submit]:visible, button[type=submit]:visible, "
-                         "input[value*='Đăng nhập']:visible, button:has-text('Đăng nhập')")
-        (btn.click() if btn else p.press("Enter"))
-        page.wait_for_timeout(3000)
-        if find(page, "input[type=password]:visible") is None:
-            print("Đăng nhập OK"); return
-        print(f"Lần {i+1} chưa được, thử lại..."); 
-        if img: img.click()  # đổi captcha
-    input("Không tự đăng nhập được. Hãy đăng nhập tay trên trình duyệt rồi nhấn Enter...")
-
-
-def dien_ngay(page, tu, den):
-    """Điền vào 2 ô ngày đầu tiên (dd/mm/yyyy) trên form tra cứu."""
-    for f in frames(page):
-        dates = [d for d in f.locator("input[type=text]:visible").all()
-                 if re.search(r"ngay|date|tu|den|from|to", (d.get_attribute("name") or "") +
-                              (d.get_attribute("id") or ""), re.I)]
-        if len(dates) >= 2:
-            for d, v in zip(dates[:2], (tu, den)):
-                d.fill(""); d.type(v)
-            return True
-    return False
-
-
-def tai_ket_qua(page, out, prefix):
-    os.makedirs(out, exist_ok=True)
-    n = trang = 0
-    while True:
-        trang += 1
-        links = []
-        for f in frames(page):
-            links += f.locator("a:visible, img[onclick]:visible, input[type=button]:visible").filter(
-                has_text=re.compile(r"tải|download|\.xml|\.pdf|xem", re.I)).all()
-            links += f.locator("a[href*='download' i]:visible, a[onclick*='download' i]:visible, "
-                               "a[onclick*='taiTK' i]:visible, img[title*='Tải' i]:visible").all()
-        seen = set()
-        for l in links:
-            key = id(l)
-            if key in seen: continue
-            seen.add(key)
+        p = self.page
+        for i in range(tries):
+            p.goto(BASE + "login", wait_until="domcontentloaded", timeout=60000)
+            p.wait_for_timeout(1200)
             try:
-                with page.expect_download(timeout=15000) as dl:
-                    l.click()
-                d = dl.value
-                fp = os.path.join(out, f"{prefix}_{d.suggested_filename}")
-                if not os.path.exists(fp):
-                    d.save_as(fp); n += 1; print("  ", os.path.basename(fp))
-            except PWTimeout:
-                pass
+                p.locator("[onclick*='dangNhapLDAP']").first.click()
+                modal = p.locator("#modalLdap")
+                modal.locator("input[name='tenDN']").wait_for(state="visible", timeout=10000)
+                modal.locator("input[name='tenDN']").fill(user)
+                modal.locator("input[name='matKhau']").fill(pwd)
+                img = modal.locator("#image-capt")
+                p.wait_for_function("()=>{const i=document.querySelector('#image-capt');"
+                                    "return i && i.complete && i.naturalWidth>0}", timeout=10000)
+                code = self.ocr_img(img)
+                modal.locator("input[name='captcha']").fill(code)
+                print(f"Lần {i + 1}: captcha {code}")
+                btn = modal.locator("button:has-text('Đăng nhập'), button[type=submit]").last
+                btn.click()
+                p.wait_for_timeout(3500)
             except Exception as e:
-                print("   lỗi:", e)
-        if not click_text(page, ["Trang sau", "Sau", ">>", "›"], timeout=2000) or trang > 200:
-            break
-    print(f"Tải {n} file -> {out}")
+                print(f"Lần {i + 1}: không tự điền được form đăng nhập ({str(e).splitlines()[0]})")
+                break
+            self.chon_mst(user)
+            if "login" not in p.url:
+                print("Đăng nhập dichvucong OK")
+                return
+            loi = p.locator(".lobibox-notify-msg, .swal2-html-container, .text-danger:visible, .alert:visible")
+            msg = " | ".join(t.strip() for t in loi.all_inner_texts() if t.strip())[:200]
+            print(f"   chưa vào được: {msg or p.url}")
+            if msg and ("mật khẩu" in msg.lower() or "tài khoản" in msg.lower()) and "captcha" not in msg.lower():
+                raise RuntimeError(f"Sai tài khoản/mật khẩu dichvucong: {msg}")
+        p.goto(BASE + "login", wait_until="domcontentloaded")
+        self.nho_nguoi_dung("Không tự đăng nhập được dichvucong.gdt.gov.vn. Hãy đăng nhập bằng tay.")
+        self.chon_mst(user)
+        if not self.da_dang_nhap():
+            raise RuntimeError("Chưa đăng nhập được dichvucong.gdt.gov.vn")
+
+    # ---------------- tra cứu hồ sơ ----------------
+    def _o_theo_nhan(self, nhan):
+        """Ô nhập nằm ngay sau nhãn có chữ `nhan` (vd 'Từ ngày')."""
+        return self.page.locator(f"xpath=//label[contains(normalize-space(.),'{nhan}')]/following::input[1]").first
+
+    def tim_kiem(self, tu, den, tab_etax=False):
+        p = self.page
+        p.goto(BASE + "tchs", wait_until="domcontentloaded", timeout=60000)
+        p.wait_for_timeout(1500)
+        if tab_etax:
+            p.get_by_text("Tra cứu hồ sơ đã nộp trên thuế điện tử").first.click()
+            p.wait_for_timeout(1500)
+        for i in range(5):
+            for nhan, v in (("Từ ngày", tu), ("Đến ngày", den)):
+                o = self._o_theo_nhan(nhan)
+                o.click()
+                o.fill("")
+                o.type(v, delay=20)
+                o.press("Escape")
+            o = self._o_theo_nhan("Mã xác nhận")
+            img = p.locator("xpath=//label[contains(normalize-space(.),'Mã xác nhận')]/following::img[1]").first
+            code = self.ocr_img(img).lower()
+            o.fill(code)
+            p.get_by_role("button", name=re.compile("Tìm kiếm")).first.click()
+            p.wait_for_timeout(3000)
+            if p.locator("table tbody tr").count():
+                return True
+            txt = p.inner_text("body")
+            if re.search(r"Tổng số bản ghi:\s*0\b|không có dữ liệu|Không tìm thấy", txt, re.I):
+                return False
+            print(f"   tìm kiếm lần {i + 1} chưa có kết quả (captcha {code}?) - thử lại")
+        self.nho_nguoi_dung("Không tự tra cứu được. Hãy nhập ngày + mã xác nhận và bấm Tìm kiếm trên Edge.")
+        return p.locator("table tbody tr").count() > 0
+
+    def doc_bang(self):
+        """Đọc bảng kết quả hiện tại: list dict theo tiêu đề cột."""
+        return self.page.evaluate("""() => {
+            const t = [...document.querySelectorAll('table')].find(x => x.querySelector('tbody tr'));
+            if (!t) return [];
+            const hs = [...t.querySelectorAll('thead th')].map(h => h.innerText.trim());
+            return [...t.querySelectorAll('tbody tr')].map((tr, i) => {
+                const o = {_row: i};
+                [...tr.children].forEach((td, j) => { o[hs[j] || ('c' + j)] = td.innerText.trim(); });
+                o._links = [...tr.querySelectorAll('a,button,i[onclick],span[onclick]')].length;
+                return o;
+            });
+        }""")
+
+    def trang_sau(self, so):
+        nut = self.page.locator(f"xpath=//*[self::a or self::button or self::li][normalize-space(.)='{so}']")
+        if not nut.count():
+            return False
+        nut.last.click()
+        self.page.wait_for_timeout(2500)
+        return True
+
+    def tai_file_dong(self, idx, out_dir, prefix):
+        """Bấm vào nút xem/tải trên dòng idx, bắt mọi file tải về (kể cả trong cửa sổ chi tiết)."""
+        p = self.page
+        saved = []
+        row = p.locator("table tbody tr").nth(idx)
+        for el in row.locator("a, button, i[onclick], span[onclick]").all()[:4]:
+            try:
+                with p.expect_download(timeout=6000) as d:
+                    el.click()
+                f = d.value
+                fp = os.path.join(out_dir, f"{prefix}_{f.suggested_filename}")
+                f.save_as(fp)
+                saved.append(fp)
+                continue
+            except Exception:
+                pass
+            # mở chi tiết (modal/trang) -> tìm link tải trong đó
+            p.wait_for_timeout(1500)
+            cands = p.locator("a:visible, button:visible").filter(
+                has_text=re.compile(r"tải|download|\.xml|\.pdf|tệp|file", re.I))
+            for c in cands.all()[:10]:
+                try:
+                    with p.expect_download(timeout=6000) as d:
+                        c.click()
+                    f = d.value
+                    fp = os.path.join(out_dir, f"{prefix}_{f.suggested_filename}")
+                    if not os.path.exists(fp):
+                        f.save_as(fp)
+                        saved.append(fp)
+                except Exception:
+                    pass
+            # đóng chi tiết
+            try:
+                p.keyboard.press("Escape")
+                if "tchs" not in p.url:
+                    p.go_back()
+                p.wait_for_timeout(800)
+            except Exception:
+                pass
+        return saved
+
+
+def run(a, pwd):
+    out = os.path.join(a.out, "tokhai")
+    os.makedirs(out, exist_ok=True)
+    prof = getattr(a, "profile", None) or os.path.join(DATA, "profiles_dvc", a.user)
+    os.makedirs(prof, exist_ok=True)
+    d = Dvc(prof, an=getattr(a, "an", True))
+    try:
+        d.dang_nhap(a.user, pwd)
+        tat_ca = []
+        for tab_etax in (False, True):
+            ten = "thuế điện tử" if tab_etax else "DVC"
+            print(f"\n>>> Tra cứu hồ sơ đã nộp trên {ten}: {a.tu} - {a.den}")
+            try:
+                co = d.tim_kiem(a.tu, a.den, tab_etax)
+            except Exception as e:
+                print(f"   lỗi tra cứu {ten}: {str(e).splitlines()[0]}")
+                continue
+            if not co:
+                print("   0 hồ sơ")
+                continue
+            trang, tai_file = 1, not getattr(a, "khong_file", False)
+            while True:
+                rows = d.doc_bang()
+                for r in rows:
+                    r["_nguon"] = ten
+                    r["_files"] = []
+                    if tai_file:
+                        ma = r.get("Mã hồ sơ") or f"{ten}_{trang}_{r['_row']}"
+                        r["_files"] = d.tai_file_dong(r["_row"], out, re.sub(r"[^\w.-]", "_", ma))
+                        if d.page.locator("table tbody tr").count() < len(rows):
+                            print("   (trang kết quả bị đóng khi mở chi tiết – bỏ qua tải file các hồ sơ còn lại)")
+                            tai_file = False
+                tat_ca += rows
+                print(f"   trang {trang}: {len(rows)} hồ sơ")
+                trang += 1
+                if trang > 200 or not d.trang_sau(trang):
+                    break
+        jp = os.path.join(out, "ds_ho_so.json")
+        cu = json.load(open(jp, encoding="utf-8")) if os.path.exists(jp) else []
+        key = lambda r: (r.get("_nguon"), r.get("Mã hồ sơ") or json.dumps(r, ensure_ascii=False, sort_keys=True))
+        gop = {key(r): r for r in cu}
+        gop.update({key(r): r for r in tat_ca})
+        json.dump(list(gop.values()), open(jp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        n_file = sum(len(r["_files"]) for r in tat_ca)
+        print(f"\nTổng {len(tat_ca)} hồ sơ, tải {n_file} file -> {out}")
+    finally:
+        d.close()
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("-u", "--user", required=True, help="Tài khoản eTax (vd MST-QL)")
+    ap.add_argument("-u", "--user", required=True, help="Tài khoản Thuế điện tử (vd MST-QL)")
     ap.add_argument("-p", "--password")
-    ap.add_argument("--tu", required=True); ap.add_argument("--den", required=True)
-    ap.add_argument("--loai", nargs="+", choices=list(MENU), default=list(MENU))
+    ap.add_argument("--tu", required=True)
+    ap.add_argument("--den", required=True)
     ap.add_argument("--out", default="to_khai")
-    ap.add_argument("--an", action="store_true", help="chạy ẩn trình duyệt")
+    ap.add_argument("--hien", action="store_true", help="hiện cửa sổ Edge")
     a = ap.parse_args()
-    pwd = a.password or getpass.getpass("Mật khẩu eTax: ")
-    run(a, pwd)
-
-
-def run(a, pwd):
-
-    with sync_playwright() as pw:
-        prof = getattr(a, "profile", None)
-        br = page = None
-        # Ưu tiên Edge/Chrome có sẵn trên Windows -> không cần tải trình duyệt riêng
-        for ch in ("msedge", "chrome", None):
-            try:
-                kw = {"headless": a.an, **({"channel": ch} if ch else {})}
-                if prof:  # giữ cookie/phiên đăng nhập giữa các lần chạy
-                    br = pw.chromium.launch_persistent_context(prof, accept_downloads=True,
-                                                               ignore_https_errors=True, **kw)
-                    page = br.pages[0] if br.pages else br.new_page()
-                else:
-                    br = pw.chromium.launch(**kw)
-                    page = br.new_context(accept_downloads=True, ignore_https_errors=True).new_page()
-                break
-            except Exception as e:
-                print(f"Không mở được trình duyệt {ch or 'chromium'}: {str(e).splitlines()[0]}")
-        if page is None:
-            raise RuntimeError("Không tìm thấy Microsoft Edge hoặc Google Chrome trên máy")
-        login(page, a.user, pwd)
-        for loai in a.loai:
-            cha, con = MENU[loai]
-            print(f"== {loai} ==")
-            ok = click_text(page, cha) and click_text(page, con)
-            ok = ok and dien_ngay(page, a.tu, a.den) and click_text(page, ["Tra cứu", "Tìm kiếm"])
-            if not ok:
-                input(f"Hãy tự mở trang kết quả '{con[0]}' (đã lọc ngày) trên trình duyệt rồi nhấn Enter...")
-            page.wait_for_timeout(3000)
-            tai_ket_qua(page, os.path.join(a.out, loai), loai)
-        br.close()
+    a.an = not a.hien
+    run(a, a.password or getpass.getpass("Mật khẩu: "))
 
 
 if __name__ == "__main__":

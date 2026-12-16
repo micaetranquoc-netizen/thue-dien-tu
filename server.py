@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.3"
+VERSION = "1.7.4"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -393,6 +393,11 @@ def xml_meta(zp):
     return m
 
 
+def _ngay_vn(s):
+    from tai_hoa_don import ngay_vn
+    return ngay_vn(s)
+
+
 def _pdf_of(zp):
     return os.path.join(os.path.dirname(zp), "pdf", re.sub(r"\.(zip|xml)$", "", os.path.basename(zp), flags=re.I) + ".pdf")
 
@@ -443,10 +448,10 @@ def invoices(mst, loai):
         f = os.path.join(xml_dir, f"{x.get('nbmst')}_{x.get('khmshdon')}{x.get('khhdon')}_{x.get('shdon')}.zip")
         k = _inv_key(x)
         n = notes.get(k, {})
-        goc = (x.get("tdlhdgoc") or x.get("tdlhdon_goc") or "")[:10]
+        goc = _ngay_vn(x.get("tdlhdgoc") or x.get("tdlhdon_goc") or "")
         rows.append({
             "key": k, "ky_hieu": f"{x.get('khmshdon', '')}{x.get('khhdon', '')}", "so": str(x.get("shdon") or ""),
-            "ngay": (x.get("tdlap") or "")[:10], "ngay_goc": goc,
+            "ngay": _ngay_vn(x.get("tdlap")), "ngay_goc": goc,
             "mst_ban": x.get("nbmst"), "ten_ban": x.get("nbten"),
             "mst_mua": x.get("nmmst"), "ten_mua": x.get("nmten") or x.get("nmtnmua"),
             "chua_thue": x.get("tgtcthue"), "thue": x.get("tgtthue"),

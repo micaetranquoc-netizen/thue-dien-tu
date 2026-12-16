@@ -8,7 +8,7 @@ Dòng lệnh:
   python tai_hoa_don.py -u 0101234567 --tu 01/11/2026 --den 30/11/2026 --loai mua
 """
 import argparse, base64, re, calendar, csv, getpass, json, os, sys, time, urllib.parse, uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import captcha
 from bang_ke import tao_bang_ke
@@ -350,6 +350,11 @@ class GdtClient:
 
     # ---- tra cứu & xuất XML ----
     def query(self, fam, kind, t1, t2, extra=""):
+        """Hóa đơn có ngày lập (giờ VN) trong [t1, t2]. Cổng lọc theo giờ UTC nên tra rộng từ ngày t1-1."""
+        a, b = f"{t1:%Y-%m-%d}", f"{t2:%Y-%m-%d}"
+        return [x for x in self._query(fam, kind, t1 - timedelta(days=1), t2, extra) if a <= ngay_vn(x.get("tdlap")) <= b]
+
+    def _query(self, fam, kind, t1, t2, extra=""):
         search = f"tdlap=ge={t1:%d/%m/%Y}T00:00:00;tdlap=le={t2:%d/%m/%Y}T23:59:59{extra}"
         out, state = [], None
         while True:
@@ -461,6 +466,20 @@ class GdtClient:
         return None
 
 
+def ngay_vn(s):
+    """tdlap của cổng là giờ UTC (vd 2026-11-30T17:00:00 = 01/12 giờ VN) -> 'YYYY-MM-DD' giờ Việt Nam."""
+    if not s:
+        return ""
+    s = re.sub(r"(\.\d{1,6})\d*", r"\1", str(s).strip())
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00") if "+" in s or "Z" in s else s[:19])
+    except ValueError:
+        return s[:10]
+    if d.tzinfo is not None:
+        d = d.astimezone(timezone.utc).replace(tzinfo=None)
+    return f"{d + timedelta(hours=7):%Y-%m-%d}"
+
+
 CLIENT = None
 
 
@@ -509,9 +528,9 @@ def run(a, pwd):
 
     if kind == "purchase":  # cổng tách hóa đơn mua vào theo kết quả kiểm tra
         nhom_tra = [("Có mã", "query", 0, ";ttxly==5"), ("Không mã", "query", 0, ";ttxly==6"),
-                    ("Máy tính tiền", "query", 0, ";ttxly==8"), ("Máy tính tiền", "sco-query", 10, "")]
+                    ("Máy tính tiền", "query", 0, ";ttxly==8"), ("Máy tính tiền", "sco-query", 9, "")]
     else:
-        nhom_tra = [("Có mã + Không mã", "query", 0, ""), ("Máy tính tiền", "sco-query", 10, "")]
+        nhom_tra = [("Có mã + Không mã", "query", 0, ""), ("Máy tính tiền", "sco-query", 9, "")]
     key = lambda x: (x.get("nbmst"), x.get("khmshdon"), x.get("khhdon"), x.get("shdon"))
     os.makedirs(a.out, exist_ok=True)
     thieu = getattr(a, "thieu", False)
@@ -527,7 +546,7 @@ def run(a, pwd):
     for ten, fam, max_days, extra in nhom_tra:
         dem = 0
         for t1, t2 in thang(tu, den, max_days):
-            ck = f"{a.loai}|{fam}{extra}|{t1:%Y-%m-%d}|{t2:%Y-%m-%d}"
+            ck = f"v2|{a.loai}|{fam}{extra}|{t1:%Y-%m-%d}|{t2:%Y-%m-%d}"
             o = cache.get(ck) or {}
             ks = o.get("keys") if isinstance(o, dict) else None
             if (thieu and ks is not None and o.get("luc", "") >= f"{t2 + timedelta(days=15):%Y-%m-%d}"
@@ -554,11 +573,13 @@ def run(a, pwd):
         tt = it.get("ttxly")
         it["nhom"] = ("Máy tính tiền" if it.get("_pre") == "sco-query" or tt == 8
                       else "Không mã" if tt == 6 else "Có mã")
+    for it in ds:
+        it["ngay_lap"] = ngay_vn(it.get("tdlap"))
     thong_ke = {n: sum(1 for x in ds if x["nhom"] == n) for n in ("Có mã", "Không mã", "Máy tính tiền")}
 
     os.makedirs(a.out, exist_ok=True)
     cols = ["nbmst", "nbten", "nmmst", "nmten", "khmshdon", "khhdon", "shdon", "tdlap",
-            "tgtcthue", "tgtthue", "tgtttbso", "tthai", "ttxly", "nhom"]
+            "ngay_lap", "tgtcthue", "tgtthue", "tgtttbso", "tthai", "ttxly", "nhom"]
     csv_path = os.path.join(a.out, f"danh_sach_{a.loai}.csv")
     with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, cols, extrasaction="ignore")

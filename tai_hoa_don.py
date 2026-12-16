@@ -43,9 +43,12 @@ class GdtClient:
             self.pw.stop()
             raise RuntimeError(f"Không mở được Edge/Chrome: {last}")
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
-        print("Mở cổng hoadondientu.gdt.gov.vn ...")
+        print("Mở cổng hoadondientu.gdt.gov.vn ... (cửa sổ Edge này là trình duyệt làm việc của app,"
+              " app tự đăng nhập, bạn không cần thao tác)")
         self.page.goto(SITE + "/", wait_until="domcontentloaded", timeout=60000)
         self.page.wait_for_timeout(1500)
+        if not visible:
+            self.an()
 
     def close(self):
         for f in (lambda: self.ctx.close(), lambda: self.pw.stop()):
@@ -84,7 +87,13 @@ class GdtClient:
 
     # ---- captcha ----
     def get_captcha(self):
-        r = self.fetch(API + "/captcha", "Lấy captcha", end_point="/")
+        for att in range(6):
+            r = self.fetch(API + "/captcha", "Lấy captcha", end_point="/")
+            if r.get("status") != 429:
+                break
+            cho = (10, 20, 30, 45, 60, 60)[att]
+            print(f"  cổng báo gọi quá nhanh (429), chờ {cho}s...")
+            time.sleep(cho)
         if r.get("status") != 200:
             raise RuntimeError(f"Lấy captcha lỗi HTTP {r.get('status')} {r.get('err') or r.get('body', '')[:200]}")
         j = json.loads(r["body"])
@@ -112,6 +121,15 @@ class GdtClient:
                 return captcha.merge(svg, ocr), "ocr"
         return captcha.ask_user(svg), "người dùng"
 
+    def an(self):
+        """Thu nhỏ cửa sổ làm việc (người dùng không cần thao tác trên đó)."""
+        try:
+            s = self.ctx.new_cdp_session(self.page)
+            w = s.send("Browser.getWindowForTarget")["windowId"]
+            s.send("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "minimized"}})
+        except Exception:
+            pass
+
     def show(self):
         try:
             s = self.ctx.new_cdp_session(self.page)
@@ -128,6 +146,14 @@ class GdtClient:
             for c in self.ctx.cookies(SITE):
                 if c["name"] == "jwt" and c["value"]:
                     return urllib.parse.unquote(c["value"]).strip('"')
+        except Exception:
+            pass
+        try:  # một số phiên bản trang lưu token trong localStorage/sessionStorage
+            t = self.page.evaluate("""() => { for (const st of [localStorage, sessionStorage])
+                for (let i = 0; i < st.length; i++) { const v = st.getItem(st.key(i)) || '';
+                  const m = v.match(/eyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+/); if (m) return m[0]; } return null; }""")
+            if t:
+                return t
         except Exception:
             pass
         return None
@@ -193,7 +219,7 @@ class GdtClient:
                 raise RuntimeError("Cổng thuế chặn truy cập (403). Thử mở hoadondientu.gdt.gov.vn bằng Edge xem có vào được không.")
             if ("mật khẩu" in low or "password" in low or "tài khoản" in low) and "captcha" not in low and "mã" not in low:
                 raise RuntimeError(f"Sai tài khoản/mật khẩu hóa đơn: {msg[:200]} – sửa trong Quản lý MST.")
-            time.sleep(1)
+            time.sleep(20 if r.get("status") == 429 else 2)
         raise RuntimeError("Đăng nhập hóa đơn thất bại sau nhiều lần (captcha).")
 
     # ---- tra cứu & xuất XML ----

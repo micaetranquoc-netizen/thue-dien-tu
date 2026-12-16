@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.4.6"
+VERSION = "1.4.7"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -223,7 +223,7 @@ def worker(d):
     out = c.get("out") or DEFAULT_OUT
     accs = [a for a in c["accounts"] if a["mst"] in d["msts"]]
     jobs, tu, den = set(d["jobs"]), d["tu"], d["den"]
-    loi = []
+    loi, tong_hd = [], []
     try:
         for n, a in enumerate(accs, 1):
             mst = a["mst"]
@@ -241,10 +241,12 @@ def worker(d):
                         continue
                     print(f"\n>>> Hóa đơn {loai.upper()}")
                     try:
-                        tai_hoa_don.run(Namespace(user=mst, tu=tu, den=den, loai=loai, khong_xml=not d.get("xml", True),
+                        kq = tai_hoa_don.run(Namespace(user=mst, tu=tu, den=den, loai=loai, khong_xml=not d.get("xml", True),
                                                   out=os.path.join(goc, "hoa_don"), skip_login=da,
                                                   hien=d.get("hien", False)), pw)
                         da = True
+                        if kq:
+                            tong_hd.append((mst, kq))
                     except Exception as e:
                         traceback.print_exc()
                         print(f"\n❌ LỖI hóa đơn {loai}: {e}")
@@ -264,6 +266,12 @@ def worker(d):
                     loi.append(f"{mst} tờ khai: {e}")
             if "gnt" in jobs:
                 print("\n>>> Giấy nộp tiền: chưa hỗ trợ trên cổng dichvucong mới (đang phát triển)")
+        if tong_hd:
+            print(f"\n{'=' * 60}\n TỔNG HÓA ĐƠN ĐÃ TẢI\n{'=' * 60}")
+            for m, k in tong_hd:
+                print(f" {m} {'Mua vào' if k['loai'] == 'mua' else 'Bán ra '}: {k['tong']:>5}  "
+                      f"(có mã {k['Có mã']}, không mã {k['Không mã']}, máy tính tiền {k['Máy tính tiền']})")
+            print(f" TỔNG CỘNG: {sum(k['tong'] for _, k in tong_hd)} hóa đơn")
         print("\n✔ HOÀN TẤT" + ("" if not loi else "\nLỗi:\n  " + "\n  ".join(loi)))
     finally:
         JOB.status = "Xong" if not loi else f"Xong ({len(loi)} lỗi)"
@@ -312,7 +320,7 @@ def invoices(mst, loai):
             "ck": x.get("ttcktmai") or x.get("tgtcktmai") or 0, "phi": x.get("tgtphi") or 0,
             "tong": x.get("tgtttbso"),
             "trang_thai": TTHAI.get(x.get("tthai"), x.get("tthai")),
-            "kq": TTXLY.get(x.get("ttxly"), x.get("ttxly") or ""),
+            "kq": x.get("nhom") or TTXLY.get(x.get("ttxly"), x.get("ttxly") or ""),
             "duyet": n.get("duyet", "Chưa duyệt"), "dv": bool(n.get("dv")), "ghi_chu": n.get("ghi_chu", ""),
             "file": f if os.path.exists(f) else ""})
     rows.sort(key=lambda r: r["ngay"])

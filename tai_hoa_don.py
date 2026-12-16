@@ -355,64 +355,83 @@ def run(a, pwd):
     c = CLIENT
     kind = "sold" if a.loai == "ban" else "purchase"
 
-    ds = []
-    for fam, max_days in (("query", 0), ("sco-query", 10)):
+    if kind == "purchase":  # cổng tách hóa đơn mua vào theo kết quả kiểm tra
+        nhom_tra = [("Có mã", "query", 0, ";ttxly==5"), ("Không mã", "query", 0, ";ttxly==6"),
+                    ("Máy tính tiền", "query", 0, ";ttxly==8"), ("Máy tính tiền", "sco-query", 10, "")]
+    else:
+        nhom_tra = [("Có mã + Không mã", "query", 0, ""), ("Máy tính tiền", "sco-query", 10, "")]
+    key = lambda x: (x.get("nbmst"), x.get("khmshdon"), x.get("khhdon"), x.get("shdon"))
+    gom, loi_tra = {}, []
+    for ten, fam, max_days, extra in nhom_tra:
         dem = 0
         for t1, t2 in thang(tu, den, max_days):
             try:
-                items = c.query(fam, kind, t1, t2)
+                items = c.query(fam, kind, t1, t2, extra)
             except RuntimeError as e:
-                if kind == "purchase" and fam == "query" and "HTTP 400" in str(e):
-                    items = []  # một số thời điểm cổng bắt buộc lọc theo kết quả kiểm tra
-                    for tt in (5, 6, 8):
-                        try:
-                            items += c.query(fam, kind, t1, t2, f";ttxly=={tt}")
-                        except RuntimeError as e2:
-                            print(f"  {fam} ttxly={tt} {t1:%d/%m}-{t2:%d/%m}: {e2}")
-                else:
-                    print(f"  {fam} {t1:%d/%m}-{t2:%d/%m}: lỗi {e}")
-                    continue
-            ds += items
+                print(f"  {ten} ({fam}{extra}) {t1:%d/%m}-{t2:%d/%m}: lỗi {e}")
+                loi_tra.append(f"{ten} {t1:%d/%m}-{t2:%d/%m}")
+                continue
+            for it in items:
+                gom.setdefault(key(it), it)
             dem += len(items)
-        print(f"  {'HĐ điện tử' if fam == 'query' else 'Máy tính tiền'}: {dem} hóa đơn")
+        print(f"  {ten}{' [' + extra.strip(';') + ']' if extra else ''}: {dem} hóa đơn")
+    ds = list(gom.values())
+    for it in ds:
+        tt = it.get("ttxly")
+        it["nhom"] = ("Máy tính tiền" if it.get("_pre") == "sco-query" or tt == 8
+                      else "Không mã" if tt == 6 else "Có mã")
+    thong_ke = {n: sum(1 for x in ds if x["nhom"] == n) for n in ("Có mã", "Không mã", "Máy tính tiền")}
 
     os.makedirs(a.out, exist_ok=True)
     cols = ["nbmst", "nbten", "nmmst", "nmten", "khmshdon", "khhdon", "shdon", "tdlap",
-            "tgtcthue", "tgtthue", "tgtttbso", "tthai", "ttxly"]
+            "tgtcthue", "tgtthue", "tgtttbso", "tthai", "ttxly", "nhom"]
     csv_path = os.path.join(a.out, f"danh_sach_{a.loai}.csv")
     with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, cols, extrasaction="ignore")
         w.writeheader()
         w.writerows(ds)
-    print(f"Tổng {len(ds)} hóa đơn -> {csv_path}")
     jp = os.path.join(a.out, f"danh_sach_{a.loai}.json")
     cu = json.load(open(jp, encoding="utf-8")) if os.path.exists(jp) else []
-    key = lambda x: (x.get("nbmst"), x.get("khmshdon"), x.get("khhdon"), x.get("shdon"))
     gop = {key(x): x for x in cu}
     gop.update({key(x): x for x in ds})
     json.dump(list(gop.values()), open(jp, "w", encoding="utf-8"), ensure_ascii=False)
-    if a.khong_xml:
-        return
+    kq = {"loai": a.loai, "tong": len(ds), **thong_ke, "xml_moi": 0, "xml_co_san": 0, "xml_loi": 0,
+          "loi_tra": loi_tra}
+    if not a.khong_xml:
+        xml_dir = os.path.join(a.out, f"xml_{a.loai}")
+        os.makedirs(xml_dir, exist_ok=True)
+        for i, it in enumerate(ds, 1):
+            name = f"{it['nbmst']}_{it['khmshdon']}{it['khhdon']}_{it['shdon']}.zip"
+            fp = os.path.join(xml_dir, name)
+            if os.path.exists(fp):
+                kq["xml_co_san"] += 1
+                continue
+            data = c.export_xml(it)
+            if data:
+                open(fp, "wb").write(data)
+                kq["xml_moi"] += 1
+                print(f"[{i}/{len(ds)}] {name}")
+            else:
+                kq["xml_loi"] += 1
+                print(f"[{i}/{len(ds)}] không tải được XML {name}")
+            time.sleep(1)
+        tao_bang_ke(xml_dir, os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx"))
+    in_tong_ket(kq, csv_path)
+    return kq
 
-    xml_dir = os.path.join(a.out, f"xml_{a.loai}")
-    os.makedirs(xml_dir, exist_ok=True)
-    loi = 0
-    for i, it in enumerate(ds, 1):
-        name = f"{it['nbmst']}_{it['khmshdon']}{it['khhdon']}_{it['shdon']}.zip"
-        fp = os.path.join(xml_dir, name)
-        if os.path.exists(fp):
-            continue
-        data = c.export_xml(it)
-        if data:
-            open(fp, "wb").write(data)
-            print(f"[{i}/{len(ds)}] {name}")
-        else:
-            loi += 1
-            print(f"[{i}/{len(ds)}] không tải được XML {name}")
-        time.sleep(1)
-    if loi:
-        print(f"{loi} hóa đơn chưa tải được XML (chạy lại để tải tiếp)")
-    tao_bang_ke(xml_dir, os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx"))
+
+def in_tong_ket(kq, csv_path=""):
+    ten = "MUA VÀO" if kq["loai"] == "mua" else "BÁN RA"
+    print(f"\n----- TỔNG KẾT HÓA ĐƠN {ten} -----")
+    print(f"  Có mã          : {kq['Có mã']}")
+    print(f"  Không mã       : {kq['Không mã']}")
+    print(f"  Máy tính tiền  : {kq['Máy tính tiền']}")
+    print(f"  TỔNG CỘNG      : {kq['tong']} hóa đơn" + (f"  -> {csv_path}" if csv_path else ""))
+    if kq["xml_moi"] or kq["xml_co_san"] or kq["xml_loi"]:
+        print(f"  XML: tải mới {kq['xml_moi']}, đã có {kq['xml_co_san']}, lỗi {kq['xml_loi']}"
+              + (" (chạy lại để tải tiếp)" if kq["xml_loi"] else ""))
+    if kq["loi_tra"]:
+        print(f"  ⚠ Chưa tra được: {', '.join(kq['loi_tra'])} – chạy lại để tải đủ")
 
 
 def main():

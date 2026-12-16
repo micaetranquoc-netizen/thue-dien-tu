@@ -27,6 +27,7 @@ class GdtClient:
         self.pw = sync_playwright().start()
         self.ctx = self.page = None
         self.token = None
+        self.da_hoi = False
         args = ["--disable-blink-features=AutomationControlled"]
         if not visible:
             args.append("--window-position=-32000,-32000")
@@ -47,8 +48,7 @@ class GdtClient:
               " app tự đăng nhập, bạn không cần thao tác)")
         self.page.goto(SITE + "/", wait_until="domcontentloaded", timeout=60000)
         self.page.wait_for_timeout(1500)
-        if not visible:
-            self.an()
+        self.nguoi_that()
 
     def close(self):
         for f in (lambda: self.ctx.close(), lambda: self.pw.stop()):
@@ -130,6 +130,26 @@ class GdtClient:
         except Exception:
             pass
 
+    def nguoi_that(self, giay=3):
+        """Di chuột/cuộn trang như người dùng thật để lớp chống bot của cổng chấp nhận."""
+        import random
+        try:
+            for _ in range(int(giay * 4)):
+                self.page.mouse.move(random.randint(50, 1200), random.randint(80, 800), steps=random.randint(5, 15))
+                if random.random() < 0.3:
+                    self.page.mouse.wheel(0, random.choice((-200, 200)))
+                self.page.wait_for_timeout(random.randint(150, 350))
+        except Exception:
+            pass
+
+    def mo_tra_cuu(self):
+        try:
+            self.page.goto(SITE + "/tra-cuu/tra-cuu-hoa-don", wait_until="domcontentloaded", timeout=60000)
+            self.page.wait_for_timeout(2500)
+        except Exception as e:
+            print(f"  mở trang tra cứu lỗi: {e}")
+        self.nguoi_that()
+
     def show(self):
         try:
             s = self.ctx.new_cdp_session(self.page)
@@ -207,6 +227,7 @@ class GdtClient:
                 except Exception:
                     pass
                 print(f"Đăng nhập OK (captcha {code}, {src})")
+                self.mo_tra_cuu()
                 return
             msg = body
             try:
@@ -248,10 +269,21 @@ class GdtClient:
                     sort = "tdlap:desc"
                 if st not in (0, 400, 429, 500, 502, 503, 504):
                     break
-                cho = (10, 20, 30, 45, 60, 60)[att] if st == 429 else 2 * (att + 1)
                 if st == 429:
-                    print(f"  cổng báo gọi quá nhanh (429), chờ {cho}s rồi thử lại...")
-                time.sleep(cho)
+                    print(f"  cổng chặn (429) lần {att + 1}: {(r.get('body') or r.get('err') or '')[:150]}")
+                    if att == 2 and not self.da_hoi:
+                        self.da_hoi = True
+                        self.show()
+                        input("Cổng thuế đang chặn tra cứu tự động.\nTrên cửa sổ Edge vừa hiện ra: vào Tra cứu > Tra cứu hóa đơn,"
+                              " bấm Tìm kiếm 1 lần (nếu trang bắt đăng nhập thì đăng nhập), rồi quay lại đây bấm Gửi.")
+                        t = self._jwt()
+                        if t:
+                            self.token = t
+                    else:
+                        time.sleep((5, 10, 15, 20, 30, 30)[att])
+                        self.mo_tra_cuu()
+                else:
+                    time.sleep(2 * (att + 1))
             time.sleep(1.5)  # giãn nhịp giữa các trang
             if r.get("status") != 200:
                 raise RuntimeError(f"HTTP {r.get('status')} {r.get('err') or (r.get('body') or '')[:200]}")

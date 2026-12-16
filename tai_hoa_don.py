@@ -112,7 +112,56 @@ class GdtClient:
                 return captcha.merge(svg, ocr), "ocr"
         return captcha.ask_user(svg), "người dùng"
 
-    def login(self, user, pwd, tries=8):
+    def show(self):
+        try:
+            s = self.ctx.new_cdp_session(self.page)
+            w = s.send("Browser.getWindowForTarget")["windowId"]
+            s.send("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "normal"}})
+            s.send("Browser.setWindowBounds", {"windowId": w, "bounds": {"left": 60, "top": 40,
+                                                                         "width": 1366, "height": 900}})
+        except Exception:
+            pass
+        self.page.bring_to_front()
+
+    def _jwt(self):
+        try:
+            for c in self.ctx.cookies(SITE):
+                if c["name"] == "jwt" and c["value"]:
+                    return urllib.parse.unquote(c["value"]).strip('"')
+        except Exception:
+            pass
+        return None
+
+    def login(self, user, pwd, tries=6):
+        # 2) tự đăng nhập qua API
+        try:
+            return self._login_api(user, pwd, tries)
+        except RuntimeError as e:
+            if "Sai tài khoản" in str(e):
+                raise
+            print(f"Tự đăng nhập không được: {e}")
+        # 3) người dùng đăng nhập trực tiếp trên cửa sổ trình duyệt
+        self.login_tay(user)
+
+    def login_tay(self, user, cho=600):
+        print("\n>>> Mở cửa sổ Edge: hãy ĐĂNG NHẬP trực tiếp trên trang hoadondientu (MST %s)." % user)
+        print("    App tự nhận khi đăng nhập xong (tối đa 10 phút).")
+        try:
+            self.page.goto(SITE + "/", wait_until="domcontentloaded", timeout=60000)
+        except Exception:
+            pass
+        self.show()
+        t0 = time.time()
+        while time.time() - t0 < cho:
+            t = self._jwt()
+            if t:
+                self.token = t
+                print("Đăng nhập OK (người dùng đăng nhập trên trang)")
+                return
+            self.page.wait_for_timeout(1500)
+        raise RuntimeError("Hết thời gian chờ đăng nhập trên trang hoadondientu.")
+
+    def _login_api(self, user, pwd, tries=6):
         for i in range(tries):
             key, svg = self.get_captcha()
             code, src = self.solve(svg, tries - i)
@@ -152,23 +201,32 @@ class GdtClient:
         search = f"tdlap=ge={t1:%d/%m/%Y}T00:00:00;tdlap=le={t2:%d/%m/%Y}T23:59:59{extra}"
         out, state = [], None
         while True:
-            url = (f"{API}/{fam}/invoices/{kind}?sort=tdlap:desc,khmshdon:asc,shdon:desc&size={PAGE_SIZE}"
+            sort = "tdlap:desc,khmshdon:asc,shdon:desc" if fam == "query" else "tdlap:desc"
+            url = (f"{API}/{fam}/invoices/{kind}?sort={sort}&size={PAGE_SIZE}"
                    f"&search={urllib.parse.quote(search)}")
             if state:
                 url += "&state=" + urllib.parse.quote(state)
             r = None
-            for att in range(4):
+            for att in range(6):
                 u = url
                 if fam == "sco-query":  # máy tính tiền: mỗi trang cần captcha mới
                     key, svg = self.get_captcha()
-                    code, _ = self.solve(svg, 4 - att)
+                    code, _ = self.solve(svg, 6 - att)
                     u += f"&ckey={urllib.parse.quote(key)}&cvalue={urllib.parse.quote(code)}"
                 r = self.fetch(u, "Tìm kiếm")
                 if r.get("status") == 200:
                     break
-                if r.get("status") not in (0, 400, 429, 500, 502, 503, 504):
+                st = r.get("status")
+                if st == 500 and "sắp xếp" in (r.get("body") or ""):
+                    url = url.replace(f"sort={sort}", "sort=tdlap:desc")
+                    sort = "tdlap:desc"
+                if st not in (0, 400, 429, 500, 502, 503, 504):
                     break
-                time.sleep(1.5 * (att + 1))
+                cho = (10, 20, 30, 45, 60, 60)[att] if st == 429 else 2 * (att + 1)
+                if st == 429:
+                    print(f"  cổng báo gọi quá nhanh (429), chờ {cho}s rồi thử lại...")
+                time.sleep(cho)
+            time.sleep(1.5)  # giãn nhịp giữa các trang
             if r.get("status") != 200:
                 raise RuntimeError(f"HTTP {r.get('status')} {r.get('err') or (r.get('body') or '')[:200]}")
             j = json.loads(r["body"])
@@ -182,13 +240,13 @@ class GdtClient:
 
     def export_xml(self, it):
         q = urllib.parse.urlencode({k: it.get(k) or "" for k in ("nbmst", "khhdon", "shdon", "khmshdon")})
-        for att in range(3):
+        for att in range(5):
             r = self.fetch(f"{API}/{it.get('_pre', 'query')}/invoices/export-xml?{q}", "Xuất xml", binary=True)
             if r.get("status") == 200 and r.get("b64"):
                 data = base64.b64decode(r["b64"])
                 if data[:2] == b"PK":
                     return data
-            time.sleep(1.2 * (att + 1))
+            time.sleep((10, 20, 30, 45, 60)[att] if r.get("status") == 429 else 1.5 * (att + 1))
         return None
 
 
@@ -278,7 +336,7 @@ def run(a, pwd):
         else:
             loi += 1
             print(f"[{i}/{len(ds)}] không tải được XML {name}")
-        time.sleep(0.4)
+        time.sleep(1)
     if loi:
         print(f"{loi} hóa đơn chưa tải được XML (chạy lại để tải tiếp)")
     tao_bang_ke(xml_dir, os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx"))

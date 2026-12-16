@@ -28,6 +28,7 @@ class GdtClient:
         self.ctx = self.page = None
         self.token = None
         self.da_hoi = False
+        self.query_captcha = False
         args = ["--disable-blink-features=AutomationControlled"]
         if not visible:
             args.append("--window-position=-32000,-32000")
@@ -71,6 +72,14 @@ class GdtClient:
         h = self._headers(action, end_point)
         if body is not None:
             h["Content-Type"] = "application/json"
+        try:
+            return self._eval_fetch(url, method, h, body, binary, timeout_ms)
+        except Exception as e:
+            if "closed" in str(e).lower():
+                raise RuntimeError("Cửa sổ Edge làm việc của app đã bị đóng. Đừng đóng cửa sổ đó khi đang tải.") from None
+            raise
+
+    def _eval_fetch(self, url, method, h, body, binary, timeout_ms):
         return self.page.evaluate("""async (a) => {
             try {
               const r = await fetch(a.url, {method: a.method, credentials: 'include', headers: a.h,
@@ -256,11 +265,13 @@ class GdtClient:
             r = None
             for att in range(6):
                 u = url
-                if fam == "sco-query":  # máy tính tiền: mỗi trang cần captcha mới
+                if fam == "sco-query" or att > 0 or self.query_captcha:  # cổng có thể đòi captcha cho mỗi lần tra
                     key, svg = self.get_captcha()
                     code, _ = self.solve(svg, 6 - att)
                     u += f"&ckey={urllib.parse.quote(key)}&cvalue={urllib.parse.quote(code)}"
                 r = self.fetch(u, "Tìm kiếm")
+                if fam == "query" and r.get("status") == 200 and "&ckey=" in u:
+                    self.query_captcha = True  # lần sau gửi captcha ngay
                 if r.get("status") == 200:
                     break
                 st = r.get("status")
@@ -269,9 +280,12 @@ class GdtClient:
                     sort = "tdlap:desc"
                 if st not in (0, 400, 429, 500, 502, 503, 504):
                     break
+                if st == 429 and att == 1 and sort != "tdlap:desc":
+                    url = url.replace(f"sort={sort}", "sort=tdlap:desc")
+                    sort = "tdlap:desc"
                 if st == 429:
                     print(f"  cổng chặn (429) lần {att + 1}: {(r.get('body') or r.get('err') or '')[:150]}")
-                    if att == 2 and not self.da_hoi:
+                    if att == 3 and not self.da_hoi:
                         self.da_hoi = True
                         self.show()
                         input("Cổng thuế đang chặn tra cứu tự động.\nTrên cửa sổ Edge vừa hiện ra: vào Tra cứu > Tra cứu hóa đơn,"
@@ -280,8 +294,9 @@ class GdtClient:
                         if t:
                             self.token = t
                     else:
-                        time.sleep((5, 10, 15, 20, 30, 30)[att])
-                        self.mo_tra_cuu()
+                        time.sleep((2, 5, 10, 15, 20, 30)[att])
+                        if att >= 1:
+                            self.mo_tra_cuu()
                 else:
                     time.sleep(2 * (att + 1))
             time.sleep(1.5)  # giãn nhịp giữa các trang

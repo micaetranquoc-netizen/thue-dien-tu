@@ -7,7 +7,7 @@ API: https://hoadondientu.gdt.gov.vn/api/...
 Dòng lệnh:
   python tai_hoa_don.py -u 0101234567 --tu 01/11/2026 --den 30/11/2026 --loai mua
 """
-import argparse, base64, calendar, csv, getpass, json, os, sys, time, urllib.parse, uuid
+import argparse, base64, re, calendar, csv, getpass, json, os, sys, time, urllib.parse, uuid
 from datetime import datetime, timedelta
 
 import captcha
@@ -29,27 +29,101 @@ class GdtClient:
         self.token = None
         self.da_hoi = False
         self.query_captcha = False
-        args = ["--disable-blink-features=AutomationControlled"]
-        if not visible:
+        self._cua_toi, self.spa_q, self.spa_log = set(), None, []
+        self.profile_dir, self.visible = profile_dir, visible
+        print("Mở cổng hoadondientu.gdt.gov.vn ... (cửa sổ Edge này là trình duyệt làm việc của app,"
+              " app tự đăng nhập, bạn không cần thao tác)")
+        self._launch()
+
+    def _launch(self):
+        args = ["--disable-blink-features=AutomationControlled", "--no-first-run", "--no-default-browser-check",
+                "--disable-session-crashed-bubble", "--hide-crash-restore-bubble"]
+        if not self.visible:
             args.append("--window-position=-32000,-32000")
         last = None
+        self.ctx = None
         for ch in ("msedge", "chrome", None):
             try:
                 self.ctx = self.pw.chromium.launch_persistent_context(
-                    profile_dir, headless=False, args=args, viewport={"width": 1280, "height": 860},
+                    self.profile_dir, headless=False, args=args, viewport={"width": 1280, "height": 860},
                     locale="vi-VN", **({"channel": ch} if ch else {}))
                 break
             except Exception as e:
                 last = e
         if not self.ctx:
-            self.pw.stop()
             raise RuntimeError(f"Không mở được Edge/Chrome: {last}")
-        self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
-        print("Mở cổng hoadondientu.gdt.gov.vn ... (cửa sổ Edge này là trình duyệt làm việc của app,"
-              " app tự đăng nhập, bạn không cần thao tác)")
-        self.page.goto(SITE + "/", wait_until="domcontentloaded", timeout=60000)
-        self.page.wait_for_timeout(1500)
+        self.ctx_dong = False
+        self.ctx.on("request", self._bat)
+        self.ctx.on("close", lambda *_: setattr(self, "ctx_dong", True))
+        self.page = None
+        self._trang()
         self.nguoi_that()
+
+    def _song(self):
+        return self.ctx is not None and not self.ctx_dong
+
+    def _trang(self):
+        """Luôn có 1 tab còn sống đang ở cổng hóa đơn (Edge có thể tự đóng/khôi phục tab cũ)."""
+        if self.page and not self.page.is_closed():
+            return self.page
+        if not self._song():
+            print("  Trình duyệt làm việc bị đóng -> mở lại...")
+            self._launch()
+            return self.page
+        try:
+            p = self.ctx.new_page()
+        except Exception:
+            print("  Trình duyệt làm việc bị đóng -> mở lại...")
+            self._launch()
+            return self.page
+        p.on("close", lambda *_: print("  (tab làm việc bị đóng, sẽ mở tab mới)"))
+        p.on("crash", lambda *_: print("  (tab làm việc bị lỗi crash)"))
+        for _ in range(2):
+            try:
+                p.goto(SITE + "/", wait_until="domcontentloaded", timeout=60000)
+                break
+            except Exception as e:
+                print(f"  mở trang lỗi: {e}")
+                if p.is_closed():
+                    p = self.ctx.new_page()
+        p.wait_for_timeout(1500)
+        self.page = p
+        for o in list(self.ctx.pages):  # đóng các tab khác (tab khôi phục, about:blank)
+            if o is not p:
+                try:
+                    o.close()
+                except Exception:
+                    pass
+        if self.token:
+            try:
+                self.ctx.add_cookies([{"name": "jwt", "value": self.token, "domain": "hoadondientu.gdt.gov.vn",
+                                       "path": "/"}])
+            except Exception:
+                pass
+        return p
+
+    def _bat(self, req):
+        """Ghi lại request API do chính trang web gửi (để bắt chước đúng)."""
+        try:
+            if req.resource_type not in ("xhr", "fetch") or req.url in self._cua_toi:
+                return
+            self.spa_log = (self.spa_log + [(req.method, req.url.split("?")[0])])[-30:]
+            if "/invoices/" in req.url and "export" not in req.url:
+                self.spa_q = (req.url, dict(req.headers))
+        except Exception:
+            pass
+
+    def in_spa(self):
+        print("  Request trang web gửi:", "; ".join(f"{m} {u}" for m, u in self.spa_log[-12:]) or "(không có)")
+        if self.spa_q:
+            url, h = self.spa_q
+            print("  Trang tra cứu gọi:", re.sub(r"(ckey|cvalue)=[^&]*", r"\1=…", url))
+            print("  Header:", {k: v for k, v in h.items() if k.lower() not in ("authorization", "cookie")})
+            i = max(url.find("/query/"), url.find("/sco-query/"))
+            global API
+            if i > 0 and url[:i] != API:
+                print(f"  -> đổi địa chỉ API: {API} -> {url[:i]}")
+                API = url[:i]
 
     def close(self):
         for f in (lambda: self.ctx.close(), lambda: self.pw.stop()):
@@ -60,9 +134,17 @@ class GdtClient:
 
     # ---- gọi API từ trong trang (đi qua Akamai như trình duyệt thật) ----
     def _headers(self, action, end_point="/tra-cuu/tra-cuu-hoa-don"):
-        h = {"Accept": "application/json, text/plain, */*", "accept-language": "vi",
-             "action": urllib.parse.quote(action), "end-point": end_point,
-             "request-id": uuid.uuid4().hex[:16]}
+        h = {}
+        if self.spa_q:  # chép đúng header trang web thật gửi
+            bo = ("authorization", "cookie", "content-length", "host", "request-id", "content-type")
+            h = {k: v for k, v in self.spa_q[1].items() if k.lower() not in bo and not k.startswith(":")}
+            if action != "Tìm kiếm":
+                h.pop("action", None), h.pop("end-point", None)
+        h.setdefault("Accept", "application/json, text/plain, */*")
+        h.setdefault("accept-language", "vi")
+        h.setdefault("action", urllib.parse.quote(action))
+        h.setdefault("end-point", end_point)
+        h["request-id"] = uuid.uuid4().hex[:16]
         if self.token:
             h["Authorization"] = "Bearer " + self.token
         return h
@@ -72,12 +154,20 @@ class GdtClient:
         h = self._headers(action, end_point)
         if body is not None:
             h["Content-Type"] = "application/json"
-        try:
-            return self._eval_fetch(url, method, h, body, binary, timeout_ms)
-        except Exception as e:
-            if "closed" in str(e).lower():
-                raise RuntimeError("Cửa sổ Edge làm việc của app đã bị đóng. Đừng đóng cửa sổ đó khi đang tải.") from None
-            raise
+        for lan in range(3):
+            try:
+                self._trang()
+                self._cua_toi.add(url)
+                return self._eval_fetch(url, method, h, body, binary, timeout_ms)
+            except RuntimeError:
+                raise
+            except Exception as e:
+                m = str(e).lower()
+                if "closed" not in m and "destroyed" not in m and "navigat" not in m:
+                    raise
+                print(f"  trang làm việc bị gián đoạn ({str(e)[:80]}), thử lại...")
+                time.sleep(2)
+        raise RuntimeError("Trình duyệt làm việc bị đóng liên tục. Đừng đóng cửa sổ Edge khi đang tải.")
 
     def _eval_fetch(self, url, method, h, body, binary, timeout_ms):
         return self.page.evaluate("""async (a) => {
@@ -89,7 +179,8 @@ class GdtClient:
                 for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
                 return {status: r.status, b64: btoa(s)};
               }
-              return {status: r.status, body: await r.text()};
+              const hd = {}; if (r.status >= 400) r.headers.forEach((v, k) => { if (k != 'set-cookie') hd[k] = v; });
+              return {status: r.status, body: await r.text(), hd};
             } catch (e) { return {status: 0, err: String(e)}; }
         }""", {"url": url, "method": method, "h": h, "body": json.dumps(body) if body is not None else None,
                "binary": binary, "t": timeout_ms})
@@ -153,6 +244,7 @@ class GdtClient:
 
     def mo_tra_cuu(self):
         try:
+            self._trang()
             self.page.goto(SITE + "/tra-cuu/tra-cuu-hoa-don", wait_until="domcontentloaded", timeout=60000)
             self.page.wait_for_timeout(2500)
         except Exception as e:
@@ -168,7 +260,10 @@ class GdtClient:
                                                                          "width": 1366, "height": 900}})
         except Exception:
             pass
-        self.page.bring_to_front()
+        try:
+            self.page.bring_to_front()
+        except Exception:
+            pass
 
     def _jwt(self):
         try:
@@ -202,6 +297,7 @@ class GdtClient:
         print("\n>>> Mở cửa sổ Edge: hãy ĐĂNG NHẬP trực tiếp trên trang hoadondientu (MST %s)." % user)
         print("    App tự nhận khi đăng nhập xong (tối đa 10 phút).")
         try:
+            self._trang()
             self.page.goto(SITE + "/", wait_until="domcontentloaded", timeout=60000)
         except Exception:
             pass
@@ -213,7 +309,7 @@ class GdtClient:
                 self.token = t
                 print("Đăng nhập OK (người dùng đăng nhập trên trang)")
                 return
-            self.page.wait_for_timeout(1500)
+            time.sleep(1.5)
         raise RuntimeError("Hết thời gian chờ đăng nhập trên trang hoadondientu.")
 
     def _login_api(self, user, pwd, tries=6):
@@ -285,7 +381,9 @@ class GdtClient:
                     sort = "tdlap:desc"
                 if st == 429:
                     print(f"  cổng chặn (429) lần {att + 1}: {(r.get('body') or r.get('err') or '')[:150]}")
-                    if att == 3 and not self.da_hoi:
+                    if att == 0:
+                        print(f"    header trả về: {r.get('hd')}")
+                    if att == 2 and not self.da_hoi:
                         self.da_hoi = True
                         self.show()
                         input("Cổng thuế đang chặn tra cứu tự động.\nTrên cửa sổ Edge vừa hiện ra: vào Tra cứu > Tra cứu hóa đơn,"
@@ -293,6 +391,7 @@ class GdtClient:
                         t = self._jwt()
                         if t:
                             self.token = t
+                        self.in_spa()
                     else:
                         time.sleep((2, 5, 10, 15, 20, 30)[att])
                         if att >= 1:

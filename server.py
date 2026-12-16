@@ -1,6 +1,6 @@
 """Ứng dụng Thuế điện tử (giao diện web chạy trong cửa sổ riêng).
 Chạy: python server.py"""
-import builtins, glob, io, json, logging, os, re, sys, threading, time, traceback, zipfile
+import builtins, platform, glob, io, json, logging, os, re, sys, threading, time, traceback, zipfile
 from argparse import Namespace
 import xml.etree.ElementTree as ET
 
@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -164,6 +164,11 @@ class Job:
     def write(self, s):
         with self.lock:
             self.log.append(s)
+        try:
+            with open(os.path.join(DATA, "last_job.log"), "a", encoding="utf-8") as f:
+                f.write(s)
+        except Exception:
+            pass
 
     def flush(self):
         pass
@@ -203,6 +208,10 @@ def api_job_start():
         return jsonify(error="Đang có tiến trình chạy"), 409
     d = request.json
     JOB.running, JOB.log, JOB.status = True, [], "Bắt đầu"
+    try:
+        os.remove(os.path.join(DATA, "last_job.log"))
+    except OSError:
+        pass
     threading.Thread(target=worker, args=(d,), daemon=True).start()
     return jsonify(ok=True)
 
@@ -220,6 +229,7 @@ def worker(d):
             mst = a["mst"]
             goc = os.path.join(out, mst)
             JOB.status = f"[{n}/{len(accs)}] {mst}"
+            print(f"Phiên bản {VERSION} | {platform.platform()} | Từ {tu} đến {den} | {sorted(jobs)}")
             print(f"\n{'=' * 60}\n {mst}  {a.get('ten', '')}\n{'=' * 60}")
             if jobs & {"mua", "ban"}:
                 import tai_hoa_don
@@ -232,7 +242,8 @@ def worker(d):
                     print(f"\n>>> Hóa đơn {loai.upper()}")
                     try:
                         tai_hoa_don.run(Namespace(user=mst, tu=tu, den=den, loai=loai, khong_xml=not d.get("xml", True),
-                                                  out=os.path.join(goc, "hoa_don"), skip_login=da), pw)
+                                                  out=os.path.join(goc, "hoa_don"), skip_login=da,
+                                                  hien=d.get("hien", False)), pw)
                         da = True
                     except Exception as e:
                         traceback.print_exc()

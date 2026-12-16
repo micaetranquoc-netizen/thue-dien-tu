@@ -131,9 +131,11 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <label><input type="checkbox" class="job" value="tokhai"> Tờ khai thuế</label>
       <label><input type="checkbox" class="job" value="gnt"> Giấy nộp tiền</label>
       <label><input type="checkbox" id="optAn" checked> Ẩn trình duyệt khi tra cứu tờ khai</label>
+      <label><input type="checkbox" id="optHien"> Hiện trình duyệt khi tải hóa đơn</label>
     </div>
     <div class="tool"><button class="btn g" id="btnRun" onclick="runJob()">▶ Bắt đầu tải</button>
       <span class="badge" id="jobStatus"></span><span class="sp"></span>
+      <button class="btn" onclick="copyLog()">📋 Sao chép log</button>
       <button class="btn" onclick="$('#log').textContent=''">Xóa log</button></div>
     <pre id="log"></pre>
   </section>
@@ -371,8 +373,11 @@ async function loadGnt(){const rows=await fetchAll('gnt');
 /* ---------- job ---------- */
 let NEXT=0,POLL=null;
 async function startJob(jobs){if(!SEL.length)return alert('Chọn ít nhất 1 MST');if(!jobs.length)return alert('Chọn loại dữ liệu cần tải');
-  const r=await api('/api/job',{method:'POST',body:{msts:SEL,jobs,tu:vn($('#tu').value),den:vn($('#den').value),xml:$('#optXml').checked,an:$('#optAn').checked}});
+  const r=await api('/api/job',{method:'POST',body:{msts:SEL,jobs,tu:vn($('#tu').value),den:vn($('#den').value),xml:$('#optXml').checked,an:$('#optAn').checked,hien:$('#optHien').checked}});
   if(r.status==409)return alert('Đang có tiến trình chạy');$('#log').textContent='';NEXT=0;poll()}
+function copyLog(){const t=$('#log').textContent;if(!t)return alert('Log trống');
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>alert('Đã sao chép log. Dán (Ctrl+V) vào tin nhắn gửi hỗ trợ.'),
+  ()=>{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();alert('Đã sao chép log. Dán (Ctrl+V) vào tin nhắn gửi hỗ trợ.')})}
 const runJob=()=>startJob($$('.job:checked').map(x=>x.value));
 function quickJob(j){showTab('tai');startJob(j)}
 async function poll(){clearTimeout(POLL);const j=await (await api('/api/job?since='+NEXT)).json();NEXT=j.next;

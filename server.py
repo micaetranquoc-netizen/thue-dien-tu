@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -567,7 +567,7 @@ def gdt_check():
     import tai_hoa_don, captcha
     c = tai_hoa_don.GdtClient(os.path.join(DATA, "profiles_hd", "_check"))
     try:
-        for i in range(20):
+        for i in range(5):
             key, svg = c.get_captcha()
             sigs = captcha.char_sigs(svg)
             print(f"captcha {i + 1}: {len(sigs)} ký tự, bảng={captcha.solve(svg)}, OCR={captcha.ocr(c.svg_png(svg))}")

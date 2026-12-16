@@ -11,6 +11,7 @@ import argparse, base64, re, calendar, csv, getpass, json, os, sys, time, urllib
 from datetime import datetime, timedelta, timezone
 
 import captcha
+from dieu_khien import kiem_tra
 from bang_ke import tao_bang_ke
 
 SITE = "https://hoadondientu.gdt.gov.vn"
@@ -365,6 +366,7 @@ class GdtClient:
                 url += "&state=" + urllib.parse.quote(state)
             r = None
             for att in range(6):
+                kiem_tra()
                 u = url
                 if fam == "sco-query" or att > 0 or self.query_captcha:  # cổng có thể đòi captcha cho mỗi lần tra
                     key, svg = self.get_captcha()
@@ -546,6 +548,7 @@ def run(a, pwd):
     for ten, fam, max_days, extra in nhom_tra:
         dem = 0
         for t1, t2 in thang(tu, den, max_days):
+            kiem_tra()
             ck = f"v2|{a.loai}|{fam}{extra}|{t1:%Y-%m-%d}|{t2:%Y-%m-%d}"
             o = cache.get(ck) or {}
             ks = o.get("keys") if isinstance(o, dict) else None
@@ -602,6 +605,7 @@ def run(a, pwd):
             print(f"Tải XML: {len(can)} hóa đơn cần tải ({kq['xml_co_san']} đã có)")
         conc, t0, xong, con_lai = 4, time.time(), 0, []
         for i in range(0, len(can), 24):
+            kiem_tra()
             lo = can[i:i + 24]
             datas, n429 = c.export_xml_many(lo, conc)
             for it, data in zip(lo, datas):
@@ -622,6 +626,7 @@ def run(a, pwd):
         if con_lai:
             print(f"Thử lại {len(con_lai)} XML chưa tải được (từng cái)...")
         for j, it in enumerate(con_lai, 1):
+            kiem_tra()
             data = c.export_xml(it)
             if data:
                 open(os.path.join(xml_dir, ten_f(it)), "wb").write(data)

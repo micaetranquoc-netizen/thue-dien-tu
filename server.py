@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.6"
+VERSION = "1.7.7"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -214,7 +214,11 @@ class Job:
     def ask(self, prompt=""):
         self.answer = None
         self.question = prompt
+        from dieu_khien import STOP, DungTai
         while self.answer is None:
+            if STOP.is_set():
+                self.question = None
+                raise DungTai("Đã dừng theo yêu cầu")
             time.sleep(0.2)
         self.question = None
         return self.answer
@@ -232,6 +236,16 @@ def api_job():
         n = len(JOB.log)
     return jsonify(running=JOB.running, log="".join(lines), next=n,
                    question=JOB.question, status=JOB.status)
+
+
+@app.post("/api/job/stop")
+def api_job_stop():
+    from dieu_khien import STOP
+    if JOB.running:
+        STOP.set()
+        JOB.status = "Đang dừng…"
+        print("\n⏹ Đã nhận lệnh DỪNG – dừng ở bước kế tiếp, dữ liệu đã tải được giữ lại…", file=JOB)
+    return jsonify(ok=True)
 
 
 @app.post("/api/answer")
@@ -255,6 +269,8 @@ def api_job_start():
 
 
 def worker(d):
+    from dieu_khien import STOP, DungTai
+    STOP.clear()
     sys.stdout = sys.stderr = JOB
     builtins.input = JOB.ask
     c = load_cfg()
@@ -285,6 +301,8 @@ def worker(d):
                         da = True
                         if kq:
                             tong_hd.append((mst, kq))
+                    except DungTai:
+                        raise
                     except Exception as e:
                         traceback.print_exc()
                         print(f"\n❌ LỖI hóa đơn {loai}: {e}")
@@ -298,6 +316,8 @@ def worker(d):
                                               out=os.path.join(goc, "to_khai"),
                                               profile=os.path.join(DATA, "profiles_dvc", mst)),
                                     get_pw("etax", a["etax_user"]))
+                except DungTai:
+                    raise
                 except Exception as e:
                     traceback.print_exc()
                     print(f"\n❌ LỖI tờ khai: {e}")
@@ -309,8 +329,16 @@ def worker(d):
                       f"(có mã {k['Có mã']}, không mã {k['Không mã']}, máy tính tiền {k['Máy tính tiền']})")
             print(f" TỔNG CỘNG: {sum(k['tong'] for _, k in tong_hd)} hóa đơn")
         print("\n✔ HOÀN TẤT" + ("" if not loi else "\nLỗi:\n  " + "\n  ".join(loi)))
+    except DungTai:
+        da_dung = True
+        try:
+            import tai_hoa_don
+            tai_hoa_don.close()
+        except Exception:
+            pass
+        print("\n⏹ ĐÃ DỪNG TẢI. Dữ liệu đã tải được giữ nguyên; lần sau bấm Bắt đầu tải (bật 'Chỉ tải HĐ còn thiếu') để tải tiếp.")
     finally:
-        JOB.status = "Xong" if not loi else f"Xong ({len(loi)} lỗi)"
+        JOB.status = "Đã dừng" if STOP.is_set() else "Xong" if not loi else f"Xong ({len(loi)} lỗi)"
         JOB.running = False
         sys.stdout = sys.stderr = _real_stdout
 

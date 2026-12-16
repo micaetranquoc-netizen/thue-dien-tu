@@ -138,6 +138,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <label title="Kỳ đã tải đủ thì không tra lại; XML đã có thì không tải lại"><input type="checkbox" id="optThieu" checked> Chỉ tải HĐ còn thiếu</label>
     </div>
     <div class="tool"><button class="btn g" id="btnRun" onclick="runJob()">▶ Bắt đầu tải</button>
+      <button class="btn" id="btnStop" onclick="stopJob()" disabled style="color:#c0392b;border-color:#e3a59f">⏹ Dừng tải</button>
       <span class="badge" id="jobStatus"></span><span class="sp"></span>
       <button class="btn" onclick="copyLog()">📋 Sao chép log</button>
       <button class="btn" onclick="$('#log').textContent=''">Xóa log</button></div>
@@ -459,11 +460,15 @@ async function startJob(jobs){if(!SEL.length)return alert('Chọn ít nhất 1 M
 function copyLog(){const t=$('#log').textContent;if(!t)return alert('Log trống');
   (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>alert('Đã sao chép log. Dán (Ctrl+V) vào tin nhắn gửi hỗ trợ.'),
   ()=>{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();alert('Đã sao chép log. Dán (Ctrl+V) vào tin nhắn gửi hỗ trợ.')})}
+async function stopJob(){if(!confirm('Dừng tải? Dữ liệu đã tải được giữ lại.'))return;
+  await api('/api/job/stop',{method:'POST'});$('#btnStop').disabled=true;$('#btnStop').textContent='⏹ Đang dừng…'}
 const runJob=()=>startJob($$('.job:checked').map(x=>x.value));
 function quickJob(j){showTab('tai');startJob(j)}
 async function poll(){clearTimeout(POLL);const j=await (await api('/api/job?since='+NEXT)).json();NEXT=j.next;
   if(j.log){const l=$('#log');l.textContent+=j.log;l.scrollTop=l.scrollHeight}
   $('#jobStatus').textContent=j.status||'';$('#btnRun').disabled=j.running;
+  const bs=$('#btnStop');if(!j.running){bs.disabled=true;bs.textContent='⏹ Dừng tải'}else if(j.status!='Đang dừng…')bs.disabled=false;
+  if(!j.question&&!j.running)$('#mAsk').classList.remove('on');
   $('#jobbar').style.display=j.running&&CUR!='tai'?'block':'none';$('#jobbar').textContent='⏳ '+j.status;
   if(j.question&&!$('#mAsk').classList.contains('on')){if(j.question.startsWith('CAPTCHA_SVG:')){$('#askTxt').innerHTML='Nhập mã captcha trong hình (chỉ cần vài lần, sau đó ứng dụng tự học):<div style="background:#fff;border:1px solid #ccc;margin-top:8px;display:inline-block">'+j.question.slice(12).replace(/<script/gi,'')+'</div>'}else $('#askTxt').textContent=j.question;$('#askIn').value='';$('#mAsk').classList.add('on');$('#askIn').focus()}
   if(j.running)POLL=setTimeout(poll,800);else{reloadCur();if(WAS&&j.status)alert('Tải xong: '+j.status+'\nXem chi tiết ở khung nhật ký tab "Tải dữ liệu".')}WAS=j.running}

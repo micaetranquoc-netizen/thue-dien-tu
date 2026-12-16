@@ -84,12 +84,12 @@ class Dvc:
             self.page.wait_for_timeout(2500)
 
     def chon_doi_tuong(self, user):
-        """Hộp 'Đối tượng đăng nhập': chọn Doanh nghiệp (hoặc Cá nhân nếu tài khoản không có -QL)."""
+        """Hộp 'Đối tượng đăng nhập' (#modalChonDoiTuong): chọn Doanh nghiệp, hoặc Cá nhân nếu tài khoản là cá nhân."""
         p = self.page
-        ten = "Doanh nghiệp" if ("-" in user or len(user.split("-")[0]) >= 10) else "Cá nhân"
+        ten = "Cá nhân" if getattr(self, "ca_nhan", False) else "Doanh nghiệp"
         try:
-            o = p.locator(".modal.show").get_by_text(ten, exact=True)
-            o.first.wait_for(state="visible", timeout=5000)
+            o = p.locator(f"#modalChonDoiTuong img[title='{ten}']")
+            o.first.wait_for(state="visible", timeout=6000)
             o.first.click()
             p.wait_for_timeout(1500)
         except Exception:

@@ -52,6 +52,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 .g a{color:var(--blue2);text-decoration:none;font-weight:600;cursor:pointer}
 .tool{display:flex;align-items:center;gap:8px;margin:8px 0}
 .tool .sp{flex:1}
+.sumrow td{font-weight:700;background:#eef4ff;position:sticky;bottom:0;border-top:2px solid #1b5fbf;white-space:nowrap}
 /* log */
 #log{background:#0f1720;color:#d5dde6;font:12px Consolas,monospace;padding:10px;border-radius:6px;height:calc(100vh - 470px);min-height:220px;overflow:auto;white-space:pre-wrap;margin:0}
 .chk{display:flex;gap:16px;flex-wrap:wrap}
@@ -313,7 +314,11 @@ function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every(
   const sums=c.map(col=>col.sum?r.reduce((s,x)=>s+(+x[col.k]||0),0):null);
   $('#'+id+' tbody').innerHTML=show.map(row=>'<tr>'+c.map(col=>{const v=col.r?col.r(row):fmt(row[col.k]);
      return `<td class="${typeof row[col.k]=='number'?'n':''}" title="${String(row[col.k]??'').replace(/"/g,'')}">${v}</td>`}).join('')+'</tr>').join('')+
-    (sums.some(x=>x!=null)?'<tr style="font-weight:700;background:#f7f9fc">'+c.map((col,i)=>`<td class="n">${i==0?'TỔNG':sums[i]!=null?fmt(sums[i]):''}</td>`).join('')+'</tr>':'');
+    (()=>{let f=sums.findIndex(x=>x!=null);if(f<1)f=c.length;
+      const don=id=='gHd'?'hóa đơn':'dòng',kq={};if(id=='gHd')r.forEach(x=>{if(x.kq)kq[x.kq]=(kq[x.kq]||0)+1});
+      const ct=Object.entries(kq).map(([k,n])=>`${k}: ${n}`).join(' · ');
+      return '<tr class="sumrow"><td colspan="'+f+'" style="text-align:left">TỔNG CỘNG: '+r.length.toLocaleString('vi-VN')+' '+don+(ct?' <span style="font-weight:400;color:#555">('+ct+')</span>':'')+'</td>'+
+        c.slice(f).map((col,j)=>`<td class="n">${sums[f+j]!=null?fmt(sums[f+j]):''}</td>`).join('')+'</tr>'})();
   $('#'+id+'_c').textContent=`${r.length} trong ${st.all.length} dòng`}
 async function exportGrid(k){const id={hd:'gHd',bk:'gBk',tk:'gTk',gnt:'gGnt'}[k],st=GRIDS[id];if(!st)return;
   const cols=st.cols.filter(c=>!c.noexp).map(c=>[c.k,c.t+(c.s?' '+c.s:'')]);

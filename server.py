@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.4"
+VERSION = "1.7.5"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -383,6 +383,9 @@ def xml_meta(zp):
                         link = t
                         break
             m.update(ma_tc=ma, link_tc=link or link_ncc, link_rieng=bool(link))
+            nlap = _first(r, "NLap")
+            if re.match(r"\d{4}-\d{2}-\d{2}", nlap or ""):
+                m["nlap"] = nlap[:10]
             nm = r.find(".//NMua")
             if nm is not None:
                 m["xml_ten_mua"] = _first(nm, "Ten") or _first(nm, "HVTNMHang")
@@ -464,6 +467,8 @@ def invoices(mst, loai):
             **({k: v for k, v in xml_meta(f).items()} if os.path.exists(f) else {}),
             "pdf": _pdf_of(f) if os.path.exists(_pdf_of(f)) else ""})
         r = rows[-1]
+        if r.get("nlap"):  # ngày lập ghi trên XML hóa đơn là chuẩn
+            r["ngay"] = r["nlap"]
         if not r["ten_mua"]:
             r["ten_mua"] = r.get("xml_ten_mua") or ("Bán cho người tiêu dùng" if loai == "ban" else "")
         if not r["mst_mua"]:

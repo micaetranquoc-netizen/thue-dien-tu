@@ -604,7 +604,7 @@ def dvc_check():
         p = d.page
         p.goto(tai_to_khai.BASE + "login", wait_until="domcontentloaded", timeout=60000)
         p.wait_for_timeout(1500)
-        p.locator("[onclick*='dangNhapLDAP']").first.click()
+        p.locator("[onclick*='dangNhapLDAP']:visible").first.click()
         m = p.locator("#modalLdap")
         for n in ("tenDN", "matKhau", "captcha"):
             m.locator(f"input[name='{n}']").wait_for(state="visible", timeout=10000)

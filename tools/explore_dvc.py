@@ -1,41 +1,28 @@
-"""Khảo sát form đăng nhập dichvucong.gdt.gov.vn (không đăng nhập)."""
-import re
-from playwright.sync_api import sync_playwright
-
-with sync_playwright() as pw:
-    b = pw.chromium.launch(channel="msedge", headless=False, args=["--window-position=-32000,-32000"])
-    p = b.new_page(locale="vi-VN")
-    reqs = []
-    p.on("request", lambda r: reqs.append(f"{r.method} {r.resource_type} {r.url[:200]} {(r.post_data or '')[:300]}"))
-    p.goto("https://dichvucong.gdt.gov.vn/tthc/login", wait_until="networkidle", timeout=60000)
-    p.wait_for_timeout(2000)
+import os, sys, base64, re
+sys.path.insert(0, os.getcwd())
+os.environ["THUEDIENTU_DATA"] = os.path.join(os.getcwd(), "_data")
+import tai_to_khai
+d = tai_to_khai.Dvc(os.path.join(os.getcwd(), "_data", "prof"))
+p = d.page
+try:
+    p.goto(tai_to_khai.BASE + "login", wait_until="domcontentloaded", timeout=60000)
+    p.wait_for_timeout(2500)
     print("URL", p.url)
-    for f in p.query_selector_all("form"):
-        h = f.evaluate("e=>e.outerHTML")
-        h = re.sub(r"\s+", " ", h)
-        print("FORM", len(h), h[:4000])
-        print("-----")
-    for s in p.query_selector_all("select"):
-        print("SELECT", s.get_attribute("name"), s.evaluate("e=>[...e.options].map(o=>o.value+'='+o.text.trim()).join(' | ')"))
-    for i in p.query_selector_all("img"):
-        src = i.get_attribute("src") or ""
-        if "aptcha" in src or "Captcha" in (i.get_attribute("id") or ""):
-            print("CAPIMG", i.get_attribute("id"), src[:200])
-    print("REQS:"); [print("  ", r) for r in reqs if "image" not in r and "stylesheet" not in r and "font" not in r]
-    # nội dung JS liên quan đăng nhập
-    for s in [x.get_attribute("src") for x in p.query_selector_all("script") if x.get_attribute("src")]:
-        if "dichvucong" in s or s.startswith("/"):
-            u = s if s.startswith("http") else "https://dichvucong.gdt.gov.vn" + s
-            try:
-                js = p.evaluate("u=>fetch(u).then(r=>r.text())", u)
-            except Exception:
-                continue
-            for kw in ("tenDNCbt", "matKhauCbt", "captchaCbt", "_domain", "dangNhap", "doLogin", "j_spring", "/login"):
-                for m in list(re.finditer(re.escape(kw), js))[:2]:
-                    print("CTX", u.split("/")[-1], kw, ":", js[max(0, m.start() - 200): m.start() + 300].replace("\n", " "))
-    # inline scripts
-    for x in p.query_selector_all("script:not([src])"):
-        t = x.inner_text()
-        if any(k in t for k in ("captcha", "login", "Login", "domain")):
-            print("INLINE", re.sub(r"\s+", " ", t)[:2500])
-    b.close()
+    els = p.locator("[onclick*='dangNhapLDAP']")
+    print("số phần tử dangNhapLDAP:", els.count(), [e.is_visible() for e in els.all()])
+    print("JS dangNhapLDAP:", p.evaluate("()=>typeof dangNhapLDAP=='function'?dangNhapLDAP.toString().slice(0,1500):'none'"))
+    p.locator("[onclick*='dangNhapLDAP']:visible").first.click()
+    p.wait_for_timeout(3000)
+    print("modalLdap class:", p.evaluate("()=>{const m=document.getElementById('modalLdap');return m?m.className+' display='+getComputedStyle(m).display:'none'}"))
+    for n in ("tenDN", "matKhau", "captcha"):
+        l = p.locator(f"#modalLdap input[name='{n}']")
+        print(n, "count", l.count(), "visible", l.first.is_visible() if l.count() else None)
+    print("img src:", p.evaluate("()=>{const i=document.querySelector('#image-capt');return i?(i.src.slice(0,120)+' w='+i.naturalWidth):'none'}"))
+    print("SHOT:", base64.b64encode(p.screenshot()).decode())
+    try:
+        img = p.locator("#image-capt")
+        print("captcha OCR =", d.ocr_img(img), "| PNG:", base64.b64encode(img.screenshot()).decode())
+    except Exception as e:
+        print("img err", e)
+finally:
+    d.close()

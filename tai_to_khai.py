@@ -92,7 +92,7 @@ class Dvc:
             p.goto(BASE + "login", wait_until="domcontentloaded", timeout=60000)
             p.wait_for_timeout(1200)
             try:
-                p.locator("[onclick*='dangNhapLDAP']").first.click()
+                p.locator("[onclick*='dangNhapLDAP']:visible").first.click()
                 modal = p.locator("#modalLdap")
                 modal.locator("input[name='tenDN']").wait_for(state="visible", timeout=10000)
                 modal.locator("input[name='tenDN']").fill(user)

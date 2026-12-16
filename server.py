@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.5"
+VERSION = "1.7.6"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -383,6 +383,21 @@ def xml_meta(zp):
                         link = t
                         break
             m.update(ma_tc=ma, link_tc=link or link_ncc, link_rieng=bool(link))
+            items = list(r.iter("HHDVu"))
+            if items:
+                def ten(it):
+                    return (_first(it, "THHDVu") or "").lower()
+                ck = [it for it in items if _first(it, "TChat") == "3" or "chiết khấu" in ten(it) or "chiet khau" in ten(it)]
+                km = [it for it in items if _first(it, "TChat") == "2"
+                      or re.search(r"quà tặng|qua tang|hàng tặng|tặng kèm|khuyến mại|khuyến mãi|hàng km", ten(it))]
+                if len(ck) == len(items):
+                    m["loai_hd"] = "HĐ chiết khấu"
+                elif len(km) == len(items):
+                    m["loai_hd"] = "Quà tặng"
+                elif ck:
+                    m["loai_hd"] = "Có dòng chiết khấu"
+                elif km:
+                    m["loai_hd"] = "Có hàng quà tặng/KM"
             nlap = _first(r, "NLap")
             if re.match(r"\d{4}-\d{2}-\d{2}", nlap or ""):
                 m["nlap"] = nlap[:10]
@@ -467,6 +482,13 @@ def invoices(mst, loai):
             **({k: v for k, v in xml_meta(f).items()} if os.path.exists(f) else {}),
             "pdf": _pdf_of(f) if os.path.exists(_pdf_of(f)) else ""})
         r = rows[-1]
+        lh = r.get("loai_hd", "")
+        if lh == "HĐ chiết khấu":  # hóa đơn chiết khấu -> giá trị âm
+            for k in ("chua_thue", "thue", "tong"):
+                if isinstance(r[k], (int, float)):
+                    r[k] = -abs(r[k])
+        if lh and "ghi_chu" not in n:
+            r["ghi_chu"] = lh
         if r.get("nlap"):  # ngày lập ghi trên XML hóa đơn là chuẩn
             r["ngay"] = r["nlap"]
         if not r["ten_mua"]:

@@ -58,6 +58,9 @@ def doc_xml(data, nguon):
         if thue is None and m and thtien is not None:
             thue = round(thtien * float(m.group(1)) / 100)
         tchat = _t(it, "TChat")
+        if tchat == "3" or "chiết khấu" in _t(it, "THHDVu").lower():  # dòng chiết khấu -> âm
+            thtien = -abs(thtien) if thtien else thtien
+            thue = -abs(thue) if thue else thue
         rows.append({**head,
             "STT": _num(_t(it, "STT")), "Tính chất": {"1": "Hàng hóa", "2": "Khuyến mại",
                 "3": "Chiết khấu", "4": "Ghi chú"}.get(tchat, tchat),
@@ -73,16 +76,23 @@ def doc_thu_muc(src):
     files = [src] if os.path.isfile(src) else sorted(
         glob.glob(os.path.join(src, "**", "*.zip"), recursive=True) +
         glob.glob(os.path.join(src, "**", "*.xml"), recursive=True))
-    rows = []
+    rows, da = [], set()  # mỗi hóa đơn chỉ đọc 1 lần (zip và XML đã giải nén là cùng 1 HĐ)
     for f in files:
         try:
             if f.lower().endswith(".zip"):
                 with zipfile.ZipFile(f) as z:
-                    for n in z.namelist():
-                        if n.lower().endswith(".xml"):
-                            rows += doc_xml(z.read(n), os.path.basename(f))
+                    xs = [z.read(n) for n in z.namelist() if n.lower().endswith(".xml")]
             else:
-                rows += doc_xml(open(f, "rb").read(), os.path.basename(f))
+                xs = [open(f, "rb").read()]
+            for data in xs:
+                r = doc_xml(data, os.path.basename(f))
+                if not r:
+                    continue
+                k = (r[0]["MST bán"], r[0]["Mẫu số"], r[0]["Ký hiệu"], r[0]["Số HĐ"])
+                if k in da:
+                    continue
+                da.add(k)
+                rows += r
         except Exception as e:
             print(f"Bỏ qua {f}: {e}", file=sys.stderr)
     return rows

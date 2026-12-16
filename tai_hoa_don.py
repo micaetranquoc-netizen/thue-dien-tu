@@ -28,7 +28,7 @@ class GdtClient:
         self.ctx = self.page = None
         self.token = None
         self.da_hoi = False
-        self.query_captcha = False
+        self.query_captcha = True  # cổng (12/2026) cần captcha cho cả tra cứu hóa đơn điện tử
         self._cua_toi, self.spa_q, self.spa_log = set(), None, []
         self.profile_dir, self.visible = profile_dir, visible
         print("Mở cổng hoadondientu.gdt.gov.vn ... (cửa sổ Edge này là trình duyệt làm việc của app,"
@@ -353,7 +353,7 @@ class GdtClient:
         search = f"tdlap=ge={t1:%d/%m/%Y}T00:00:00;tdlap=le={t2:%d/%m/%Y}T23:59:59{extra}"
         out, state = [], None
         while True:
-            sort = "tdlap:desc,khmshdon:asc,shdon:desc" if fam == "query" else "tdlap:desc"
+            sort = "tdlap:desc"  # cổng (12/2026) chặn 429 khi sắp xếp nhiều trường
             url = (f"{API}/{fam}/invoices/{kind}?sort={sort}&size={PAGE_SIZE}"
                    f"&search={urllib.parse.quote(search)}")
             if state:

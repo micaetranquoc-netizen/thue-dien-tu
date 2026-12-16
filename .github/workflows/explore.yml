@@ -1,0 +1,15 @@
+name: Explore DVC
+on:
+  push:
+    branches: [explore-dvc]
+jobs:
+  explore:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install playwright
+      - run: python tools/explore_dvc.py
+        env: {PYTHONIOENCODING: utf-8}

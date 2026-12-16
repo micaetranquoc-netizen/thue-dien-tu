@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.8"
+VERSION = "1.7.9"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -432,6 +432,13 @@ def xml_meta(zp):
                 m["lq_kh"] = (_first(lq, "KHMSHDCLQuan") or "") + (_first(lq, "KHHDCLQuan") or "")
                 m["lq_so"] = _first(lq, "SHDCLQuan") or ""
                 m["lq_ngay"] = (_first(lq, "NLHDCLQuan") or "")[:10]
+            # HĐ hỗ trợ / không thu tiền: tìm trong tên hàng, ghi chú, thông tin khác (bỏ phần chữ ký số)
+            txt = " ".join((e.text or "") for e in r.iter() if e.tag.split("}")[-1] in
+                           ("THHDVu", "DLieu", "GChu", "TTKhac", "HTTToan", "LDDNBo", "MTa", "TTDieuChinh")).lower()
+            if re.search(r"không thu tiền|khong thu tien|không tính tiền|khong tinh tien|không thanh toán|khong thanh toan", txt):
+                m["ht"] = "HĐ hỗ trợ – không thu tiền" if re.search(r"hỗ trợ|ho tro|tài trợ|tai tro", txt) else "Không thu tiền"
+            elif re.search(r"hàng hỗ trợ|hang ho tro|hỗ trợ bán hàng|ho tro ban hang|hỗ trợ không|tài trợ|biếu tặng|bieu tang", txt):
+                m["ht"] = "HĐ hỗ trợ"
             nlap = _first(r, "NLap")
             if re.match(r"\d{4}-\d{2}-\d{2}", nlap or ""):
                 m["nlap"] = nlap[:10]
@@ -545,7 +552,8 @@ def invoices(mst, loai):
         if r.get("nlap"):  # ngày lập ghi trên XML hóa đơn là chuẩn
             r["ngay"] = r["nlap"]
         _lien_quan(r, x)
-        auto = "; ".join(t for t in (r.get("lq_note"), lh) if t)
+        ht = r.get("ht") or ("Không thu tiền (T.Toán = 0)" if r.get("tong") == 0 and r.get("file") else "")
+        auto = "; ".join(t for t in (r.get("lq_note"), lh, ht) if t)
         if auto and "ghi_chu" not in n:
             r["ghi_chu"] = auto
         if not r["ten_mua"]:

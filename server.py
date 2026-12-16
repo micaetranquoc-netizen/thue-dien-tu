@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -604,7 +604,8 @@ def dvc_check():
         p = d.page
         p.goto(tai_to_khai.BASE + "login", wait_until="domcontentloaded", timeout=60000)
         p.wait_for_timeout(1500)
-        p.locator("[onclick*='dangNhapLDAP']").first.click()
+        p.locator("[onclick*='dangNhapLDAP']:visible").first.click()
+        d.chon_doi_tuong("x-QL")
         m = p.locator("#modalLdap")
         for n in ("tenDN", "matKhau", "captcha"):
             m.locator(f"input[name='{n}']").wait_for(state="visible", timeout=10000)

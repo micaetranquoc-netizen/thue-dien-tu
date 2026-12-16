@@ -64,7 +64,7 @@ class Dvc:
         input(f"{viec}\nLàm xong trên cửa sổ Edge vừa hiện ra rồi bấm Gửi.")
 
     def ocr_img(self, loc):
-        return (captcha.ocr(loc.screenshot()) or "").strip()
+        return (captcha.ocr(loc.screenshot()) or "").strip().lower()  # captcha DVC là chữ thường
 
     # ---------------- đăng nhập ----------------
     def da_dang_nhap(self):
@@ -83,6 +83,18 @@ class Dvc:
                               " #modalMST button.btn-primary").first.click()
             self.page.wait_for_timeout(2500)
 
+    def chon_doi_tuong(self, user):
+        """Hộp 'Đối tượng đăng nhập' (#modalChonDoiTuong): chọn Doanh nghiệp, hoặc Cá nhân nếu tài khoản là cá nhân."""
+        p = self.page
+        ten = "Cá nhân" if getattr(self, "ca_nhan", False) else "Doanh nghiệp"
+        try:
+            o = p.locator(f"#modalChonDoiTuong img[title='{ten}']")
+            o.first.wait_for(state="visible", timeout=6000)
+            o.first.click()
+            p.wait_for_timeout(1500)
+        except Exception:
+            pass
+
     def dang_nhap(self, user, pwd, tries=6):
         if self.da_dang_nhap():
             print("Đã đăng nhập sẵn (phiên cũ)")
@@ -92,7 +104,8 @@ class Dvc:
             p.goto(BASE + "login", wait_until="domcontentloaded", timeout=60000)
             p.wait_for_timeout(1200)
             try:
-                p.locator("[onclick*='dangNhapLDAP']").first.click()
+                p.locator("[onclick*='dangNhapLDAP']:visible").first.click()
+                self.chon_doi_tuong(user)
                 modal = p.locator("#modalLdap")
                 modal.locator("input[name='tenDN']").wait_for(state="visible", timeout=10000)
                 modal.locator("input[name='tenDN']").fill(user)

@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -236,7 +236,9 @@ def worker(d):
                         da = True
                     except Exception as e:
                         traceback.print_exc()
+                        print(f"\n❌ LỖI hóa đơn {loai}: {e}")
                         loi.append(f"{mst} HĐ {loai}: {e}")
+                tai_hoa_don.close()
             lk = [k for k in ("tokhai", "gnt") if k in jobs]
             if lk:
                 import tai_to_khai
@@ -560,6 +562,21 @@ def selftest():
     print("SELFTEST OK")
 
 
+def gdt_check():
+    """Kiểm tra thật với cổng hóa đơn (không đăng nhập): mở trang, lấy captcha qua API, OCR."""
+    import tai_hoa_don, captcha
+    c = tai_hoa_don.GdtClient(os.path.join(DATA, "profiles_hd", "_check"))
+    try:
+        for i in range(3):
+            key, svg = c.get_captcha()
+            sigs = captcha.char_sigs(svg)
+            print(f"captcha {i + 1}: key={key[:8]}..., {len(sigs)} ký tự, OCR={captcha.ocr(c.svg_png(svg))}")
+            print("SVG:", svg)
+        print("GDT CHECK OK")
+    finally:
+        c.close()
+
+
 def main():
     threading.Thread(target=lambda: app.run(port=PORT, threaded=True), daemon=True).start()
     time.sleep(1)
@@ -577,6 +594,13 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--gdt-check" in sys.argv:
+        try:
+            gdt_check()
+            os._exit(0)
+        except Exception:
+            traceback.print_exc()
+            os._exit(1)
     if "--selftest" in sys.argv:
         try:
             selftest()

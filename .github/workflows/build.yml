@@ -50,6 +50,14 @@ jobs:
           if (-not $p.WaitForExit(180000)) { throw "Selftest sau cài đặt quá 3 phút" }
           if ($p.ExitCode -ne 0) { throw "Selftest sau cài đặt lỗi" }
           Write-Host "Install OK: $exe"
+      - name: Thử cổng hóa đơn thật (lấy captcha qua Edge + OCR)
+        continue-on-error: true
+        run: |
+          Remove-Item "$env:APPDATA\ThueDienTu\app.log" -ErrorAction SilentlyContinue
+          $p = Start-Process "dist\ThueDienTu\ThueDienTu.exe" -ArgumentList "--gdt-check" -PassThru
+          if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; Write-Host "quá thời gian" }
+          Get-Content "$env:APPDATA\ThueDienTu\app.log" -ErrorAction SilentlyContinue
+          Write-Host "exit=$($p.ExitCode)"
       - uses: actions/upload-artifact@v4
         with:
           name: ThueDienTu-Setup

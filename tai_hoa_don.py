@@ -1,133 +1,258 @@
-"""Tải hóa đơn điện tử từ hoadondientu.gdt.gov.vn (tự giải captcha).
-Ví dụ:
-  python tai_hoa_don.py -u 0101234567 -p MATKHAU --tu 01/11/2026 --den 30/11/2026 --loai mua
+"""Tải hóa đơn điện tử từ hoadondientu.gdt.gov.vn (2026).
+
+Cổng thuế dùng tường lửa Akamai chặn chương trình gọi API trực tiếp, nên mọi
+yêu cầu được gửi từ bên trong một trình duyệt thật (Edge/Chrome qua Playwright).
+API: https://hoadondientu.gdt.gov.vn/api/...
+
+Dòng lệnh:
+  python tai_hoa_don.py -u 0101234567 --tu 01/11/2026 --den 30/11/2026 --loai mua
 """
-import argparse, calendar, csv, getpass, os, sys, time
+import argparse, base64, calendar, csv, getpass, json, os, sys, time, urllib.parse, uuid
 from datetime import datetime, timedelta
-import requests, urllib3
+
 import captcha
 from bang_ke import tao_bang_ke
 
-urllib3.disable_warnings()
-BASE = "https://hoadondientu.gdt.gov.vn:30000"
-S = None
+SITE = "https://hoadondientu.gdt.gov.vn"
+API = SITE + "/api"
+DATA = os.environ.get("THUEDIENTU_DATA") or os.path.join(os.path.expanduser("~"), ".thuedientu")
+PAGE_SIZE = 50  # cổng trả lỗi 500 với size lớn hơn
 
 
-def new_session():
-    """Phiên mới cho mỗi MST."""
-    global S
-    S = requests.Session()
-    S.verify = False  # cổng GDT hay lỗi chuỗi chứng chỉ
-    S.headers["User-Agent"] = "Mozilla/5.0"
+class GdtClient:
+    """Một trình duyệt (ẩn ngoài màn hình) giữ phiên đăng nhập cổng hóa đơn."""
 
+    def __init__(self, profile_dir, visible=False):
+        from playwright.sync_api import sync_playwright
+        self.pw = sync_playwright().start()
+        self.ctx = self.page = None
+        self.token = None
+        args = ["--disable-blink-features=AutomationControlled"]
+        if not visible:
+            args.append("--window-position=-32000,-32000")
+        last = None
+        for ch in ("msedge", "chrome", None):
+            try:
+                self.ctx = self.pw.chromium.launch_persistent_context(
+                    profile_dir, headless=False, args=args, viewport={"width": 1280, "height": 860},
+                    locale="vi-VN", **({"channel": ch} if ch else {}))
+                break
+            except Exception as e:
+                last = e
+        if not self.ctx:
+            self.pw.stop()
+            raise RuntimeError(f"Không mở được Edge/Chrome: {last}")
+        self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        print("Mở cổng hoadondientu.gdt.gov.vn ...")
+        self.page.goto(SITE + "/", wait_until="domcontentloaded", timeout=60000)
+        self.page.wait_for_timeout(1500)
 
-new_session()
+    def close(self):
+        for f in (lambda: self.ctx.close(), lambda: self.pw.stop()):
+            try:
+                f()
+            except Exception:
+                pass
 
+    # ---- gọi API từ trong trang (đi qua Akamai như trình duyệt thật) ----
+    def _headers(self, action, end_point="/tra-cuu/tra-cuu-hoa-don"):
+        h = {"Accept": "application/json, text/plain, */*", "accept-language": "vi",
+             "action": urllib.parse.quote(action), "end-point": end_point,
+             "request-id": uuid.uuid4().hex[:16]}
+        if self.token:
+            h["Authorization"] = "Bearer " + self.token
+        return h
 
-def login(user, pwd, tries=5):
-    for i in range(tries):
+    def fetch(self, url, action, method="GET", body=None, binary=False, end_point="/tra-cuu/tra-cuu-hoa-don",
+              timeout_ms=60000):
+        h = self._headers(action, end_point)
+        if body is not None:
+            h["Content-Type"] = "application/json"
+        return self.page.evaluate("""async (a) => {
+            try {
+              const r = await fetch(a.url, {method: a.method, credentials: 'include', headers: a.h,
+                  body: a.body, signal: AbortSignal.timeout(a.t)});
+              if (a.binary) {
+                const u = new Uint8Array(await r.arrayBuffer()); let s = '';
+                for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+                return {status: r.status, b64: btoa(s)};
+              }
+              return {status: r.status, body: await r.text()};
+            } catch (e) { return {status: 0, err: String(e)}; }
+        }""", {"url": url, "method": method, "h": h, "body": json.dumps(body) if body is not None else None,
+               "binary": binary, "t": timeout_ms})
+
+    # ---- captcha ----
+    def get_captcha(self):
+        r = self.fetch(API + "/captcha", "Lấy captcha", end_point="/")
+        if r.get("status") != 200:
+            raise RuntimeError(f"Lấy captcha lỗi HTTP {r.get('status')} {r.get('err') or r.get('body', '')[:200]}")
+        j = json.loads(r["body"])
+        return j["key"], j["content"]
+
+    def svg_png(self, svg):
+        p = self.ctx.new_page()
         try:
-            rc = S.get(f"{BASE}/captcha", timeout=30)
-        except requests.RequestException as e:
-            raise RuntimeError(f"Không kết nối được {BASE} ({e.__class__.__name__}). "
-                               "Kiểm tra mạng/tường lửa/VPN, thử mở https://hoadondientu.gdt.gov.vn bằng trình duyệt.")
-        if not rc.ok:
-            print(f"Lấy captcha lỗi HTTP {rc.status_code}: {rc.text[:200]}")
-            time.sleep(2)
-            continue
-        c = rc.json()
-        code = captcha.solve(c["content"])
-        print(f"Lần {i+1}: captcha = {code}")
-        r = S.post(f"{BASE}/security-taxpayer/authenticate", timeout=30,
-                   json={"username": user, "password": pwd, "cvalue": code, "ckey": c["key"]})
-        try:
-            ok = r.ok and "token" in r.json()
-        except ValueError:
-            ok = False
-        if ok:
-            S.headers["Authorization"] = "Bearer " + r.json()["token"]
-            print(f"Đăng nhập OK (captcha: {code})")
-            return
-        print(f"Lần {i+1} lỗi HTTP {r.status_code}: {r.text[:300]}")
-        if "mật khẩu" in r.text.lower() or "password" in r.text.lower():
-            raise RuntimeError("Sai tên đăng nhập hoặc mật khẩu hóa đơn – sửa trong Quản lý MST.")
-        time.sleep(1)
-    raise RuntimeError("Đăng nhập hóa đơn thất bại (sai MK hoặc captcha).")
+            p.set_content("<html><body style='margin:0;background:#fff'><div id=c style='display:inline-block;"
+                          "zoom:2'>%s</div></body></html>" % svg)
+            p.wait_for_timeout(100)
+            return p.locator("#c").screenshot()
+        finally:
+            p.close()
+
+    def solve(self, svg, tries_left):
+        """Trả (mã, nguồn). Ưu tiên bảng đã học; không có thì OCR; OCR thất bại nhiều -> hỏi người dùng."""
+        code = captcha.solve(svg, interactive=False)
+        if code:
+            return code, "bảng"
+        if tries_left > 1:
+            ocr = captcha.ocr(self.svg_png(svg))
+            if ocr and len(ocr) >= 4:
+                return ocr, "ocr"
+        return captcha.ask_user(svg), "người dùng"
+
+    def login(self, user, pwd, tries=8):
+        for i in range(tries):
+            key, svg = self.get_captcha()
+            code, src = self.solve(svg, tries - i)
+            r = self.fetch(API + "/security-taxpayer/authenticate", "Đăng nhập", method="POST", end_point="/",
+                           body={"username": user, "password": pwd, "cvalue": code, "ckey": key})
+            body = r.get("body") or ""
+            if r.get("status") in (200, 201):
+                try:
+                    self.token = json.loads(body).get("token")
+                except ValueError:
+                    self.token = None
+            if self.token:
+                captcha.learn(svg, code)  # captcha đúng -> học mẫu chữ cho lần sau
+                try:
+                    self.ctx.add_cookies([{"name": "jwt", "value": self.token, "domain": "hoadondientu.gdt.gov.vn",
+                                           "path": "/"}])
+                except Exception:
+                    pass
+                print(f"Đăng nhập OK (captcha {code}, {src})")
+                return
+            msg = body
+            try:
+                msg = json.loads(body).get("message") or body
+            except ValueError:
+                pass
+            print(f"Lần {i + 1}: captcha {code} ({src}) -> HTTP {r.get('status')} {r.get('err') or msg[:200]}")
+            low = msg.lower()
+            if r.get("status") == 403 and "captcha" not in low:
+                raise RuntimeError("Cổng thuế chặn truy cập (403). Thử mở hoadondientu.gdt.gov.vn bằng Edge xem có vào được không.")
+            if ("mật khẩu" in low or "password" in low or "tài khoản" in low) and "captcha" not in low and "mã" not in low:
+                raise RuntimeError(f"Sai tài khoản/mật khẩu hóa đơn: {msg[:200]} – sửa trong Quản lý MST.")
+            time.sleep(1)
+        raise RuntimeError("Đăng nhập hóa đơn thất bại sau nhiều lần (captcha).")
+
+    # ---- tra cứu & xuất XML ----
+    def query(self, fam, kind, t1, t2, extra=""):
+        search = f"tdlap=ge={t1:%d/%m/%Y}T00:00:00;tdlap=le={t2:%d/%m/%Y}T23:59:59{extra}"
+        out, state = [], None
+        while True:
+            url = (f"{API}/{fam}/invoices/{kind}?sort=tdlap:desc,khmshdon:asc,shdon:desc&size={PAGE_SIZE}"
+                   f"&search={urllib.parse.quote(search)}")
+            if state:
+                url += "&state=" + urllib.parse.quote(state)
+            r = None
+            for att in range(4):
+                u = url
+                if fam == "sco-query":  # máy tính tiền: mỗi trang cần captcha mới
+                    key, svg = self.get_captcha()
+                    code, _ = self.solve(svg, 4 - att)
+                    u += f"&ckey={urllib.parse.quote(key)}&cvalue={urllib.parse.quote(code)}"
+                r = self.fetch(u, "Tìm kiếm")
+                if r.get("status") == 200:
+                    break
+                if r.get("status") not in (0, 400, 429, 500, 502, 503, 504):
+                    break
+                time.sleep(1.5 * (att + 1))
+            if r.get("status") != 200:
+                raise RuntimeError(f"HTTP {r.get('status')} {r.get('err') or (r.get('body') or '')[:200]}")
+            j = json.loads(r["body"])
+            datas = j.get("datas") or []
+            for d in datas:
+                d["_pre"] = fam
+            out += datas
+            state = j.get("state")
+            if not state or not datas:
+                return out
+
+    def export_xml(self, it):
+        q = urllib.parse.urlencode({k: it.get(k) or "" for k in ("nbmst", "khhdon", "shdon", "khmshdon")})
+        for att in range(3):
+            r = self.fetch(f"{API}/{it.get('_pre', 'query')}/invoices/export-xml?{q}", "Xuất xml", binary=True)
+            if r.get("status") == 200 and r.get("b64"):
+                data = base64.b64decode(r["b64"])
+                if data[:2] == b"PK":
+                    return data
+            time.sleep(1.2 * (att + 1))
+        return None
 
 
-def thang(tu, den):
-    """Cắt khoảng ngày thành từng tháng (cổng chỉ cho tìm tối đa 1 tháng)."""
+CLIENT = None
+
+
+def close():
+    global CLIENT
+    if CLIENT:
+        CLIENT.close()
+        CLIENT = None
+
+
+def thang(tu, den, max_days=0):
+    """Cắt khoảng ngày theo tháng (và tối đa max_days ngày nếu có)."""
     while tu <= den:
-        cuoi = tu.replace(day=calendar.monthrange(tu.year, tu.month)[1])
-        yield tu, min(cuoi, den)
+        cuoi = min(tu.replace(day=calendar.monthrange(tu.year, tu.month)[1]), den)
+        if max_days:
+            cuoi = min(cuoi, tu + timedelta(days=max_days - 1))
+        yield tu, cuoi
         tu = cuoi + timedelta(days=1)
 
 
-def lay_ds(path, tu, den, extra=""):
-    q = f"tdlap=ge={tu:%d/%m/%Y}T00:00:00;tdlap=le={den:%d/%m/%Y}T23:59:59{extra}"
-    state, out = None, []
-    while True:
-        p = {"sort": "tdlap:desc,khmshdon:asc,shdon:desc", "size": 50, "search": q}
-        if state:
-            p["state"] = state
-        r = S.get(f"{BASE}/{path}", params=p, timeout=60)
-        r.raise_for_status()
-        j = r.json()
-        out += j.get("datas", [])
-        state = j.get("state")
-        if not state or not j.get("datas"):
-            return out
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("-u", "--user", required=True, help="MST đăng nhập")
-    ap.add_argument("-p", "--password")
-    ap.add_argument("--tu", required=True, help="dd/mm/yyyy")
-    ap.add_argument("--den", required=True, help="dd/mm/yyyy")
-    ap.add_argument("--loai", choices=["ban", "mua"], default="mua")
-    ap.add_argument("--out", default="hoa_don")
-    ap.add_argument("--khong-xml", action="store_true", help="chỉ xuất danh sách CSV")
-    a = ap.parse_args()
-    pwd = a.password or getpass.getpass("Mật khẩu: ")
-    run(a, pwd)
-
-
 def run(a, pwd):
+    global CLIENT
     tu, den = (datetime.strptime(x, "%d/%m/%Y") for x in (a.tu, a.den))
-    if not getattr(a, "skip_login", False):
-        new_session()
-        login(a.user, pwd)
-
-    # (đường dẫn danh sách, filter thêm, prefix export) — có mã CQT & máy tính tiền
-    nguon = [("query", ""), ("sco-query", "")]
-    if a.loai == "mua":
-        nguon = [("query", ";ttxly==5"), ("query", ";ttxly==6"), ("sco-query", ";ttxly==8")]
+    if not getattr(a, "skip_login", False) or CLIENT is None:
+        close()
+        prof = os.path.join(DATA, "profiles_hd", a.user)
+        os.makedirs(prof, exist_ok=True)
+        CLIENT = GdtClient(prof, visible=getattr(a, "hien", False))
+        CLIENT.login(a.user, pwd)
+    c = CLIENT
     kind = "sold" if a.loai == "ban" else "purchase"
 
     ds = []
-    for t1, t2 in thang(tu, den):
-        for pre, ex in nguon:
+    for fam, max_days in (("query", 0), ("sco-query", 10)):
+        dem = 0
+        for t1, t2 in thang(tu, den, max_days):
             try:
-                items = lay_ds(f"{pre}/invoices/{kind}", t1, t2, ex)
-            except requests.HTTPError as e:
-                print(f"  {pre}{ex} {t1:%m/%Y}: {e}")
-                continue
-            for it in items:
-                it["_pre"] = pre
+                items = c.query(fam, kind, t1, t2)
+            except RuntimeError as e:
+                if kind == "purchase" and fam == "query" and "HTTP 400" in str(e):
+                    items = []  # một số thời điểm cổng bắt buộc lọc theo kết quả kiểm tra
+                    for tt in (5, 6, 8):
+                        try:
+                            items += c.query(fam, kind, t1, t2, f";ttxly=={tt}")
+                        except RuntimeError as e2:
+                            print(f"  {fam} ttxly={tt} {t1:%d/%m}-{t2:%d/%m}: {e2}")
+                else:
+                    print(f"  {fam} {t1:%d/%m}-{t2:%d/%m}: lỗi {e}")
+                    continue
             ds += items
-            print(f"  {t1:%m/%Y} {pre}{ex}: {len(items)} hóa đơn")
+            dem += len(items)
+        print(f"  {'HĐ điện tử' if fam == 'query' else 'Máy tính tiền'}: {dem} hóa đơn")
 
     os.makedirs(a.out, exist_ok=True)
     cols = ["nbmst", "nbten", "nmmst", "nmten", "khmshdon", "khhdon", "shdon", "tdlap",
-            "tgtcthue", "tgtthue", "tgtttbso", "tthai"]
+            "tgtcthue", "tgtthue", "tgtttbso", "tthai", "ttxly"]
     csv_path = os.path.join(a.out, f"danh_sach_{a.loai}.csv")
     with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, cols, extrasaction="ignore")
         w.writeheader()
         w.writerows(ds)
-    print(f"Đã lưu {len(ds)} dòng -> {csv_path}")
-    import json
+    print(f"Tổng {len(ds)} hóa đơn -> {csv_path}")
     jp = os.path.join(a.out, f"danh_sach_{a.loai}.json")
     cu = json.load(open(jp, encoding="utf-8")) if os.path.exists(jp) else []
     key = lambda x: (x.get("nbmst"), x.get("khmshdon"), x.get("khhdon"), x.get("shdon"))
@@ -139,20 +264,41 @@ def run(a, pwd):
 
     xml_dir = os.path.join(a.out, f"xml_{a.loai}")
     os.makedirs(xml_dir, exist_ok=True)
+    loi = 0
     for i, it in enumerate(ds, 1):
         name = f"{it['nbmst']}_{it['khmshdon']}{it['khhdon']}_{it['shdon']}.zip"
         fp = os.path.join(xml_dir, name)
         if os.path.exists(fp):
             continue
-        p = {k: it[k] for k in ("nbmst", "khhdon", "shdon", "khmshdon")}
-        r = S.get(f"{BASE}/{it['_pre']}/invoices/export-xml", params=p, timeout=60)
-        if r.ok and r.content[:2] == b"PK":
-            open(fp, "wb").write(r.content)
+        data = c.export_xml(it)
+        if data:
+            open(fp, "wb").write(data)
             print(f"[{i}/{len(ds)}] {name}")
         else:
-            print(f"[{i}/{len(ds)}] lỗi {name}: {r.status_code}")
-        time.sleep(0.5)
+            loi += 1
+            print(f"[{i}/{len(ds)}] không tải được XML {name}")
+        time.sleep(0.4)
+    if loi:
+        print(f"{loi} hóa đơn chưa tải được XML (chạy lại để tải tiếp)")
     tao_bang_ke(xml_dir, os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx"))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-u", "--user", required=True, help="MST đăng nhập")
+    ap.add_argument("-p", "--password")
+    ap.add_argument("--tu", required=True, help="dd/mm/yyyy")
+    ap.add_argument("--den", required=True, help="dd/mm/yyyy")
+    ap.add_argument("--loai", choices=["ban", "mua"], default="mua")
+    ap.add_argument("--out", default="hoa_don")
+    ap.add_argument("--khong-xml", action="store_true", help="chỉ xuất danh sách CSV")
+    ap.add_argument("--hien", action="store_true", help="hiện cửa sổ trình duyệt")
+    a = ap.parse_args()
+    pwd = a.password or getpass.getpass("Mật khẩu: ")
+    try:
+        run(a, pwd)
+    finally:
+        close()
 
 
 if __name__ == "__main__":

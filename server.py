@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -138,6 +138,16 @@ def _mo(p):
             os.system(f'xdg-open "{p}" >/dev/null 2>&1 &')
     except Exception as e:
         print("Không mở được:", e)
+
+
+@app.post("/api/openurl")
+def api_openurl():
+    u = request.json.get("url", "")
+    if not re.match(r"https?://", u):
+        abort(400)
+    import webbrowser
+    webbrowser.open(u)
+    return jsonify(ok=True)
 
 
 @app.post("/api/openfile")
@@ -325,6 +335,60 @@ def _inv_key(x):
     return f"{x.get('nbmst')}|{x.get('khmshdon')}|{x.get('khhdon')}|{x.get('shdon')}"
 
 
+# Tổ chức cung cấp giải pháp HĐĐT (MSTTCGP trong XML) -> tên, trang tra cứu chung (dùng khi XML không ghi link)
+NCC = {"0100109106": ("Viettel", "https://vinvoice.viettel.vn/utilities/invoice-search"),
+       "0100684378": ("VNPT", ""), "0101243150": ("MISA", "https://www.meinvoice.vn/tra-cuu"),
+       "0101360697": ("BKAV", "https://van.ehoadon.vn/TCHD"), "0101248141": ("FPT", ""),
+       "0105987432": ("SoftDreams (EasyInvoice)", "")}
+_META = {}
+
+
+def xml_meta(zp):
+    """Từ file zip XML hóa đơn: giải nén XML gốc, lấy mã/link tra cứu và nhà cung cấp HĐĐT."""
+    try:
+        mt = os.path.getmtime(zp)
+    except OSError:
+        return {}
+    if _META.get(zp, (None,))[0] == mt:
+        return _META[zp][1]
+    m = {}
+    try:
+        xs = _xml_texts(zp)
+        n, data = max(xs, key=lambda t: (b"DLHDon" in t[1], len(t[1]))) if xs else (None, None)
+        if data:
+            out = os.path.join(os.path.dirname(zp), "xml", os.path.basename(zp)[:-4] + ".xml")
+            if not os.path.exists(out):
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                open(out, "wb").write(data)
+            m["xml"] = out
+            r = _root(data)
+            tc = _first(r, "MSTTCGP")
+            ten, link_ncc = NCC.get(tc, ("", ""))
+            m["ncc"] = ten or tc
+            ma = link = ""
+            for e in r.iter("TTin"):
+                k = (_first(e, "TTruong") or "").lower()
+                v = (_first(e, "DLieu") or "").strip()
+                if not v:
+                    continue
+                if v.lower().startswith("http") and not link:
+                    link = v
+                elif re.search(r"tra c[ứu]u|tracuu|matc|mã tc|ma tc|bảo mật|bao mat|fkey|search|lookup|secret|mã nhận|transaction", k) \
+                        and not ma and len(v) < 80:
+                    ma = v
+            if not link:
+                for e in r.iter():
+                    t = (e.text or "").strip()
+                    if t.lower().startswith("http") and "w3.org" not in t and "xmldsig" not in t:
+                        link = t
+                        break
+            m.update(ma_tc=ma, link_tc=link or link_ncc, link_rieng=bool(link))
+    except Exception:
+        pass
+    _META[zp] = (mt, m)
+    return m
+
+
 def invoices(mst, loai):
     p = os.path.join(out_dir(), mst, "hoa_don", f"danh_sach_{loai}.json")
     if not os.path.exists(p):
@@ -348,7 +412,8 @@ def invoices(mst, loai):
             "trang_thai": TTHAI.get(x.get("tthai"), x.get("tthai")),
             "kq": x.get("nhom") or TTXLY.get(x.get("ttxly"), x.get("ttxly") or ""),
             "duyet": n.get("duyet", "Chưa duyệt"), "dv": bool(n.get("dv")), "ghi_chu": n.get("ghi_chu", ""),
-            "file": f if os.path.exists(f) else ""})
+            "file": f if os.path.exists(f) else "",
+            **({k: v for k, v in xml_meta(f).items()} if os.path.exists(f) else {})})
     rows.sort(key=lambda r: r["ngay"])
     return rows
 
@@ -561,8 +626,16 @@ def api_export():
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="1F4E9A")
+    from openpyxl.styles import Font as _F
     for r in d["rows"]:
-        ws.append([r.get(c[0]) for c in d["cols"]])
+        vals = [r.get(c[0]) for c in d["cols"]]
+        ws.append([v.get("text") if isinstance(v, dict) else v for v in vals])
+        for j, v in enumerate(vals, 1):
+            if isinstance(v, dict) and v.get("url"):
+                cell = ws.cell(row=ws.max_row, column=j)
+                u = v["url"]
+                cell.hyperlink = u if re.match(r"https?://", u) else "file:///" + u.replace("\\", "/")
+                cell.font = _F(color="0563C1", underline="single")
     for i, c in enumerate(d["cols"], 1):
         ws.column_dimensions[get_column_letter(i)].width = max(10, min(50, len(c[1]) + 6))
         if any(isinstance(r.get(c[0]), (int, float)) for r in d["rows"]):

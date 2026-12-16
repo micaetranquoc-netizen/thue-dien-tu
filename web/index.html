@@ -330,8 +330,10 @@ function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every(
         c.slice(f).map((col,j)=>`<td class="n">${sums[f+j]!=null?fmt(sums[f+j]):''}</td>`).join('')+'</tr>'})();
   $('#'+id+'_c').textContent=`${r.length} trong ${st.all.length} dòng`}
 async function exportGrid(k){const id={hd:'gHd',bk:'gBk',tk:'gTk',gnt:'gGnt'}[k],st=GRIDS[id];if(!st)return;
-  const cols=st.cols.filter(c=>!c.noexp).map(c=>[c.k,c.t+(c.s?' '+c.s:'')]);
-  xuatExcel(st.title,cols,st.view)}
+  const cc=st.cols.filter(c=>!c.noexp),cols=cc.map(c=>[c.k,(c.xt||c.t)+(c.s?' '+c.s:'')]);
+  const rows=cc.some(c=>c.xl)?st.view.map(r=>{const o={...r};cc.forEach(c=>{if(c.xl)o[c.k]=c.xl(r)});return o}):st.view;
+  xuatExcel(st.title,cols,rows)}
+const moUrl=u=>api('/api/openurl',{method:'POST',body:{url:u}});
 async function xuatExcel(title,cols,rows){const r=await (await api('/api/export',{method:'POST',body:{title,cols,rows,save:true}})).json();
   if(r.path)toast('Đã xuất Excel: '+r.path+' (đang mở)');else alert('Xuất Excel lỗi')}
 function toast(t){let e=$('#toast');if(!e){e=document.createElement('div');e.id='toast';e.style.cssText='position:fixed;right:16px;bottom:16px;background:#1b5fbf;color:#fff;padding:10px 14px;border-radius:6px;z-index:99;max-width:600px;font-size:13px';document.body.appendChild(e)}
@@ -358,7 +360,10 @@ async function loadHd(){const l=$('#hdLoai').value,goc=$('#hdGoc').checked;
     {k:'duyet',t:'Duyệt nội bộ',opts:1,r:r=>`<select class="ed" data-f="duyet" data-key="${r.key}" data-mst="${r.mst}">${DUYET.map(d=>`<option ${d==r.duyet?'selected':''}>${d}</option>`).join('')}</select>`},
     {k:'dv',t:'HĐ DV',nofilter:1,r:r=>`<input type="checkbox" class="ed" data-f="dv" data-key="${r.key}" data-mst="${r.mst}" ${r.dv?'checked':''}>`},
     {k:'ghi_chu',t:'Ghi chú',w:160,r:r=>`<input class="ed" data-f="ghi_chu" data-key="${r.key}" data-mst="${r.mst}" value="${(r.ghi_chu||'').replace(/"/g,'&quot;')}" style="width:150px;padding:3px">`},
-    {k:'file',t:'XML',nofilter:1,noexp:1,r:r=>fileLink(r.file,'XML')}],rows,'hoa_don_'+l);
+    {k:'ncc',t:'NCC HĐĐT',opts:1},{k:'ma_tc',t:'Mã tra cứu'},
+    {k:'link_tc',t:'HĐ gốc (PDF)',nofilter:1,xt:'Link tra cứu HĐ gốc',xl:r=>r.link_tc?{text:r.link_rieng?r.link_tc:'Trang tra cứu '+(r.ncc||''),url:r.link_tc}:'',
+      r:r=>r.link_tc?`<a href="#" title="${r.link_tc}${r.ma_tc?' – mã: '+r.ma_tc:''}" onclick="moUrl(decodeURIComponent('${encodeURIComponent(r.link_tc)}'));return false">${r.link_rieng?'Tra cứu':'Trang NCC'}</a>`:''},
+    {k:'file',t:'XML',nofilter:1,xt:'File XML gốc',xl:r=>(r.xml||r.file)?{text:'Mở XML',url:r.xml||r.file}:'',r:r=>fileLink(r.xml||r.file,'XML')}],rows,'hoa_don_'+l);
   $('#hdAll').onclick=e=>{e.stopPropagation();$$('#gHd .hdc').forEach(c=>c.checked=e.target.checked)}}
 async function saveNote(mst,keys,data){await api('/api/note',{method:'POST',body:{mst,keys,...data}});
   GRIDS.gHd.all.forEach(r=>{if(r.mst==mst&&keys.includes(r.key))Object.assign(r,data)})}

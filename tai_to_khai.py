@@ -161,25 +161,43 @@ class Dvc:
             code = self.ocr_img(img).lower()
             o.fill(code)
             p.get_by_role("button", name=re.compile("Tìm kiếm")).first.click()
-            p.wait_for_timeout(3000)
-            if p.locator("table tbody tr").count():
-                return True
+            p.wait_for_timeout(3500)
             txt = p.inner_text("body")
-            if re.search(r"Tổng số bản ghi:\s*0\b|không có dữ liệu|Không tìm thấy", txt, re.I):
+            m = re.search(r"Tổng số bản ghi:?\s*(\d+)", txt)
+            if m:
+                print(f"   Trang báo: tổng số bản ghi {m[1]}")
+            if re.search(r"Tổng số bản ghi:?\s*0\b|không có dữ liệu|Không tìm thấy", txt, re.I):
                 return False
-            print(f"   tìm kiếm lần {i + 1} chưa có kết quả (captcha {code}?) - thử lại")
+            rows = self.doc_bang()
+            if any(len([x for x in r.get("_raw", []) if x]) >= 3 for r in rows):
+                return True
+            tb = []
+            for sel in (".lobibox-notify-msg", ".swal2-html-container", ".alert:visible", ".text-danger:visible",
+                        ".error:visible", ".invalid-feedback:visible", ".toast-message"):
+                try:
+                    tb += [t.strip() for t in p.locator(sel).all_inner_texts() if t.strip()]
+                except Exception:
+                    pass
+            print(f"   tìm kiếm lần {i + 1} chưa có kết quả (captcha {code}){' – trang báo: ' + ' | '.join(tb)[:200] if tb else ''}")
         self.nho_nguoi_dung("Không tự tra cứu được. Hãy nhập ngày + mã xác nhận và bấm Tìm kiếm trên Edge.")
-        return p.locator("table tbody tr").count() > 0
+        return bool(self.doc_bang())
 
     def doc_bang(self):
         """Đọc bảng kết quả hiện tại: list dict theo tiêu đề cột."""
         return self.page.evaluate("""() => {
-            const t = [...document.querySelectorAll('table')].find(x => x.querySelector('tbody tr'));
-            if (!t) return [];
-            const hs = [...t.querySelectorAll('thead th')].map(h => h.innerText.trim());
-            return [...t.querySelectorAll('tbody tr')].map((tr, i) => {
-                const o = {_row: i};
-                [...tr.children].forEach((td, j) => { o[hs[j] || ('c' + j)] = td.innerText.trim(); });
+            const txt = e => (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
+            const ts = [...document.querySelectorAll('table')].filter(x => x.offsetParent !== null && x.querySelector('tr td'));
+            if (!ts.length) return [];
+            const t = ts.find(x => /mã hồ sơ|tờ khai|tên tthc/i.test(txt(x))) || ts.sort((a, b) => b.rows.length - a.rows.length)[0];
+            const trs = [...t.querySelectorAll('tr')];
+            let hs = [], start = 0;
+            const hrows = trs.filter(r => r.querySelector('th'));
+            if (hrows.length) { hs = [...hrows[hrows.length - 1].children].map(txt); start = trs.indexOf(hrows[hrows.length - 1]) + 1; }
+            else { hs = [...trs[0].children].map(txt); start = 1; }
+            return trs.slice(start).filter(tr => tr.querySelectorAll('td').length > 2).map((tr, i) => {
+                tr.setAttribute('data-hdrow', i);
+                const o = {_row: i, _raw: [...tr.children].map(txt)};
+                [...tr.children].forEach((td, j) => { o[hs[j] || ('c' + j)] = txt(td); });
                 o._links = [...tr.querySelectorAll('a,button,i[onclick],span[onclick]')].length;
                 return o;
             });
@@ -197,7 +215,10 @@ class Dvc:
         """Bấm vào nút xem/tải trên dòng idx, bắt mọi file tải về (kể cả trong cửa sổ chi tiết)."""
         p = self.page
         saved = []
-        row = p.locator("table tbody tr").nth(idx)
+        row = p.locator(f"tr[data-hdrow='{idx}']").first
+        if not row.count():
+            self.doc_bang()
+            row = p.locator(f"tr[data-hdrow='{idx}']").first
         for el in row.locator("a, button, i[onclick], span[onclick]").all()[:4]:
             try:
                 with p.expect_download(timeout=6000) as d:
@@ -244,11 +265,19 @@ def run(a, pwd):
     try:
         d.dang_nhap(a.user, pwd)
         tat_ca = []
-        for tab_etax in (False, True):
+        from datetime import datetime, timedelta
+        t1, t2 = (datetime.strptime(x, "%d/%m/%Y") for x in (a.tu, a.den))
+        doan = []  # chia theo quý (cổng có thể giới hạn khoảng ngày tra cứu)
+        while t1 <= t2:
+            q_end = datetime(t1.year + (t1.month > 9), (((t1.month - 1) // 3 + 1) * 3) % 12 + 1, 1) - timedelta(days=1)
+            e = min(q_end, t2)
+            doan.append((t1.strftime("%d/%m/%Y"), e.strftime("%d/%m/%Y")))
+            t1 = e + timedelta(days=1)
+        for tab_etax, (tu, den) in [(t, x) for t in (False, True) for x in doan]:
             ten = "thuế điện tử" if tab_etax else "DVC"
-            print(f"\n>>> Tra cứu hồ sơ đã nộp trên {ten}: {a.tu} - {a.den}")
+            print(f"\n>>> Tra cứu hồ sơ đã nộp trên {ten}: {tu} - {den}")
             try:
-                co = d.tim_kiem(a.tu, a.den, tab_etax)
+                co = d.tim_kiem(tu, den, tab_etax)
             except Exception as e:
                 print(f"   lỗi tra cứu {ten}: {str(e).splitlines()[0]}")
                 continue
@@ -258,13 +287,17 @@ def run(a, pwd):
             trang, tai_file = 1, not getattr(a, "khong_file", False)
             while True:
                 rows = d.doc_bang()
+                if rows and trang == 1:
+                    print("   Cột:", [k for k in rows[0] if not k.startswith("_")])
                 for r in rows:
+                    print("   -", " | ".join(x for x in r.get("_raw", []) if x)[:160])
                     r["_nguon"] = ten
                     r["_files"] = []
                     if tai_file:
                         ma = r.get("Mã hồ sơ") or f"{ten}_{trang}_{r['_row']}"
                         r["_files"] = d.tai_file_dong(r["_row"], out, re.sub(r"[^\w.-]", "_", ma))
-                        if d.page.locator("table tbody tr").count() < len(rows):
+                        print(f"     file: {[os.path.basename(x) for x in r['_files']] or 'không có'}")
+                        if not d.page.locator("tr[data-hdrow]").count() and len(d.doc_bang()) < len(rows):
                             print("   (trang kết quả bị đóng khi mở chi tiết – bỏ qua tải file các hồ sơ còn lại)")
                             tai_file = False
                 tat_ca += rows

@@ -53,6 +53,8 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 .tool{display:flex;align-items:center;gap:8px;margin:8px 0}
 .tool .sp{flex:1}
 .sumrow td{font-weight:700;background:#eef4ff;position:sticky;bottom:0;border-top:2px solid #1b5fbf;white-space:nowrap}
+.ct td{padding:5px 8px}.ct td.n{text-align:right;white-space:nowrap;min-width:130px}.ct tr.h td{background:#eef4ff;font-weight:700}
+.ct td.m{color:#1b5fbf;font-weight:700;text-align:center;width:56px}
 /* log */
 #log{background:#0f1720;color:#d5dde6;font:12px Consolas,monospace;padding:10px;border-radius:6px;height:calc(100vh - 470px);min-height:220px;overflow:auto;white-space:pre-wrap;margin:0}
 .chk{display:flex;gap:16px;flex-wrap:wrap}
@@ -211,6 +213,12 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 </div></div>
 
 <!-- Modal hỏi -->
+<div class="modal" id="mCt"><div class="mbox" style="width:980px">
+  <div class="tool"><h3 style="margin:0" id="ctTitle">Chi tiết tờ khai</h3><span class="sp"></span>
+    <button class="btn" onclick="ctExcel()">Xuất Excel</button><button class="btn" onclick="$('#mCt').classList.remove('on')">Đóng</button></div>
+  <div id="ctInfo" style="margin:8px 0;color:#444"></div>
+  <table class="g ct" id="ctTbl"></table>
+</div></div>
 <div class="modal" id="mAsk"><div class="mbox" style="width:520px">
   <h3>Cần bạn thao tác</h3><p id="askTxt"></p>
   <input id="askIn" style="width:100%" placeholder="Nhập rồi bấm Gửi (để trống nếu chỉ cần xác nhận)">
@@ -322,9 +330,13 @@ function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every(
   $('#'+id+'_c').textContent=`${r.length} trong ${st.all.length} dòng`}
 async function exportGrid(k){const id={hd:'gHd',bk:'gBk',tk:'gTk',gnt:'gGnt'}[k],st=GRIDS[id];if(!st)return;
   const cols=st.cols.filter(c=>!c.noexp).map(c=>[c.k,c.t+(c.s?' '+c.s:'')]);
-  const res=await api('/api/export',{method:'POST',body:{title:st.title,cols,rows:st.view}});
-  const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=st.title+'.xlsx';a.click()}
-const fileLink=(p,t='Tải')=>p?`<a href="/api/file?dl=1&path=${encodeURIComponent(p)}">${t}</a>`:'';
+  xuatExcel(st.title,cols,st.view)}
+async function xuatExcel(title,cols,rows){const r=await (await api('/api/export',{method:'POST',body:{title,cols,rows,save:true}})).json();
+  if(r.path)toast('Đã xuất Excel: '+r.path+' (đang mở)');else alert('Xuất Excel lỗi')}
+function toast(t){let e=$('#toast');if(!e){e=document.createElement('div');e.id='toast';e.style.cssText='position:fixed;right:16px;bottom:16px;background:#1b5fbf;color:#fff;padding:10px 14px;border-radius:6px;z-index:99;max-width:600px;font-size:13px';document.body.appendChild(e)}
+  e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',6000)}
+const moFile=(p,folder)=>api('/api/openfile',{method:'POST',body:{path:p,folder}});
+const fileLink=(p,t='Tải')=>p?`<a href="#" title="Bấm: mở file · Chuột phải: mở thư mục chứa" onclick="moFile(decodeURIComponent('${encodeURIComponent(p)}'));return false" oncontextmenu="moFile(decodeURIComponent('${encodeURIComponent(p)}'),1);return false">${t}</a>`:'';
 async function fetchAll(kind,q=''){let out=[];for(const m of SEL){const r=await (await api(`/api/data/${kind}?mst=${m}${q}`)).json();
   r.forEach(x=>{x.mst=m;x.cty=tenOf(m)});out=out.concat(r)}return out}
 const inRange=d=>{if(!$('#locNgay').checked||!d)return true;const s=d.length>10&&d[2]=='/'?d:d.slice(0,10);
@@ -369,10 +381,54 @@ async function loadTk(){const rows=(await fetchAll('tokhai')).filter(r=>inRange(
   grid('gTk',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'to_khai',t:'Tờ khai',w:260},...ct.map(([c,s])=>({k:'ct'+c,t:`[${c}]`,s})),
     {k:'ky',t:'Kỳ tính thuế'},{k:'loai',t:'Loại tờ khai',opts:1},{k:'lan',t:'Lần'},{k:'ngay_vn',t:'Ngày nộp'},
     {k:'ma_ho_so',t:'Mã hồ sơ'},{k:'trang_thai',t:'Trạng thái',opts:1},{k:'nguon',t:'Nguồn',opts:1},
+    {k:'_ct',t:'Chỉ tiêu',nofilter:1,noexp:1,r:r=>r.xml?`<a href="#" onclick="xemCt('${encodeURIComponent(r.xml)}');return false">Chi tiết</a>`:''},
     {k:'file',t:'File',nofilter:1,noexp:1,r:r=>fileLink(r.file,(r.ten_file||'').split('.').pop().toUpperCase())}],rows,'to_khai')}
+/* mẫu 01/GTGT: [mã, nội dung, cột giá trị HHDV, cột thuế GTGT] ; h=tiêu đề nhóm */
+const GTGT=[['21','Không phát sinh hoạt động mua, bán trong kỳ (đánh dấu "X")','','21'],
+ ['22','Thuế GTGT còn được khấu trừ kỳ trước chuyển sang','','22'],
+ ['h','B. Kê khai thuế GTGT phải nộp Ngân sách nhà nước'],['h','I. Hàng hoá, dịch vụ (HHDV) mua vào trong kỳ'],
+ ['23','1. Giá trị và thuế GTGT của HHDV mua vào','23','24'],['23a','   Trong đó: HHDV nhập khẩu','23a','24a'],
+ ['25','2. Thuế GTGT của HHDV mua vào được khấu trừ kỳ này','','25'],
+ ['h','II. Hàng hoá, dịch vụ bán ra trong kỳ'],
+ ['26','1. HHDV bán ra không chịu thuế GTGT','26',''],
+ ['27','2. HHDV bán ra chịu thuế GTGT ([27]=[29]+[30]+[32]+[32a]; [28]=[31]+[33])','27','28'],
+ ['29','   a. HHDV bán ra chịu thuế suất 0%','29',''],['30','   b. HHDV bán ra chịu thuế suất 5%','30','31'],
+ ['32','   c. HHDV bán ra chịu thuế suất 10%','32','33'],['32a','   d. HHDV bán ra không phải kê khai, tính nộp thuế GTGT','32a',''],
+ ['34','3. Tổng doanh thu và thuế GTGT của HHDV bán ra ([34]=[26]+[27]; [35]=[28])','34','35'],
+ ['36','III. Thuế GTGT phát sinh trong kỳ ([36]=[35]-[25])','','36'],
+ ['h','IV. Điều chỉnh tăng, giảm thuế GTGT còn được khấu trừ của các kỳ trước'],
+ ['37','1. Điều chỉnh giảm','','37'],['38','2. Điều chỉnh tăng','','38'],
+ ['39a','V. Thuế GTGT nhận bàn giao được khấu trừ trong kỳ','','39a'],
+ ['h','VI. Xác định nghĩa vụ thuế GTGT phải nộp trong kỳ'],
+ ['40a','1. Thuế GTGT phải nộp của hoạt động sản xuất kinh doanh trong kỳ ([40a]=[36]-[22]+[37]-[38]-[39a] ≥ 0)','','40a'],
+ ['40b','2. Thuế GTGT mua vào của dự án đầu tư được bù trừ với thuế GTGT còn phải nộp của hoạt động SXKD cùng kỳ','','40b'],
+ ['40','3. Thuế GTGT còn phải nộp trong kỳ ([40]=[40a]-[40b])','','40'],
+ ['41','4. Thuế GTGT chưa khấu trừ hết kỳ này (nếu [41]=[36]-[22]+[37]-[38]-[39a] < 0)','','41'],
+ ['42','4.1. Thuế GTGT đề nghị hoàn','','42'],
+ ['43','4.2. Thuế GTGT còn được khấu trừ chuyển kỳ sau ([43]=[41]-[42])','','43']];
+let CTDATA=null;
+async function xemCt(f){const j=await (await api('/api/tokhai/ct?file='+f)).json();CTDATA=j;const c=j.ct||{},i=j.info||{};
+  if(!Object.keys(c).length)return alert('File này không có chỉ tiêu tờ khai');
+  $('#ctTitle').textContent=(i.mau?i.mau+' – ':'')+(i.ten_tk||'Tờ khai');
+  $('#ctInfo').innerHTML=`MST: <b>${i.mst||''}</b> ${i.ten_nnt||''} · Kỳ: <b>${i.ky||''}</b> ${i.kieu_ky=='Q'?'(quý)':i.kieu_ky=='M'?'(tháng)':''} · ${({C:'Chính thức',B:'Bổ sung'})[i.loai]||i.loai||''} ${i.lan&&i.lan!='0'?'lần '+i.lan:''} · Ngày lập: ${i.ngay_lap||''}`;
+  const v=k=>{if(!k)return '';const x=c['ct'+k];if(x==null)return '';const n=+String(x).replace(/,/g,'');return isNaN(n)?x:fmt(n)};
+  const gt=/gtgt|01\/gtgt|^842|^01/i.test((i.mau||'')+(i.ten_tk||''))||'ct40' in c;
+  let h='<tr class="h"><td>STT</td><td>Chỉ tiêu</td><td class="n">Giá trị HHDV (chưa thuế)</td><td class="n">Thuế GTGT</td></tr>';
+  const da=new Set();
+  if(gt)GTGT.forEach(r=>{if(r[0]=='h'){h+=`<tr class="h"><td></td><td colspan="3">${r[1]}</td></tr>`;return}
+    [r[2],r[3]].forEach(k=>k&&da.add('ct'+k));
+    h+=`<tr><td class="m">[${r[0]}]</td><td style="white-space:pre-wrap">${r[1]}</td><td class="n">${r[2]?'<small>['+r[2]+']</small> '+v(r[2]):''}</td><td class="n">${r[3]?'<small>['+r[3]+']</small> '+v(r[3]):''}</td></tr>`});
+  const con=Object.keys(c).filter(k=>!da.has(k)).sort((a,b)=>parseInt(a.slice(2))-parseInt(b.slice(2))||a.localeCompare(b));
+  if(con.length){h+=`<tr class="h"><td></td><td colspan="3">${gt?'Chỉ tiêu khác':'Các chỉ tiêu'}</td></tr>`;
+    con.forEach(k=>h+=`<tr><td class="m">[${k.slice(2)}]</td><td></td><td class="n"></td><td class="n">${v(k.slice(2))}</td></tr>`)}
+  $('#ctTbl').innerHTML=h;$('#mCt').classList.add('on')}
+function ctExcel(){const num=x=>{x=x.replace(/^\[[^\]]+\]\s*/,'').trim();const n=+x.replace(/\./g,'').replace(',','.');return x&&!isNaN(n)?n:x};
+  const rows=[...$('#ctTbl').rows].slice(1).map(r=>{const c=[...r.cells].map(x=>x.innerText.trim());return c.length<4?{a:'',b:c[1]||'',c:'',d:''}:{a:c[0],b:c[1],c:num(c[2]),d:num(c[3])}});
+  const i=(CTDATA&&CTDATA.info)||{};xuatExcel(`To_khai_${(i.mau||'').replace(/\//g,'-')}_${(i.ky||'').replace(/\//g,'-')}`,
+    [['a','Mã CT'],['b','Chỉ tiêu'],['c','Giá trị HHDV'],['d','Thuế GTGT']],rows)}
 async function loadGnt(){const rows=await fetchAll('gnt');
   grid('gGnt',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'so_ct',t:'Số chứng từ'},{k:'ngay_nop',t:'Ngày nộp'},{k:'noi_dung',t:'Nội dung',w:280},
-    {k:'ngan_hang',t:'Ngân hàng'},{k:'so_tien',t:'Số tiền',sum:1},{k:'ten_file',t:'Tên file'},{k:'ngay_tai',t:'Ngày tải'},
+    {k:'ngan_hang',t:'Ngân hàng'},{k:'so_tien',t:'Số tiền',sum:1},{k:'trang_thai',t:'Trạng thái',opts:1},{k:'nguon',t:'Nguồn',opts:1},{k:'ten_file',t:'Tên file'},{k:'ngay_tai',t:'Ngày tải'},
     {k:'file',t:'File',nofilter:1,noexp:1,r:r=>fileLink(r.file)}],rows,'giay_nop_tien')}
 
 /* ---------- job ---------- */

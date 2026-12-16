@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -125,6 +125,34 @@ def api_out():
     c = load_cfg()
     c["out"] = request.json["out"]
     save_cfg(c)
+    return jsonify(ok=True)
+
+
+def _mo(p):
+    try:
+        if sys.platform == "win32":
+            os.startfile(p)
+        elif sys.platform == "darwin":
+            os.system(f'open "{p}"')
+        else:
+            os.system(f'xdg-open "{p}" >/dev/null 2>&1 &')
+    except Exception as e:
+        print("Không mở được:", e)
+
+
+@app.post("/api/openfile")
+def api_openfile():
+    p = os.path.abspath(request.json.get("path", ""))
+    if not p.startswith(os.path.abspath(out_dir())) or not os.path.exists(p):
+        abort(404)
+    if request.json.get("folder"):
+        if sys.platform == "win32":
+            import subprocess
+            subprocess.Popen(["explorer", "/select,", p])
+        else:
+            _mo(os.path.dirname(p))
+    else:
+        _mo(p)
     return jsonify(ok=True)
 
 
@@ -252,9 +280,9 @@ def worker(d):
                         print(f"\n❌ LỖI hóa đơn {loai}: {e}")
                         loi.append(f"{mst} HĐ {loai}: {e}")
                 tai_hoa_don.close()
-            if "tokhai" in jobs:
+            if jobs & {"tokhai", "gnt"}:
                 import tai_to_khai
-                print("\n>>> Tờ khai / hồ sơ (dichvucong.gdt.gov.vn)")
+                print("\n>>> Tờ khai + giấy nộp tiền: Tra cứu hồ sơ trên dichvucong.gdt.gov.vn (2 tab: DVC và Thuế điện tử)")
                 try:
                     tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, an=d.get("an", True),
                                               out=os.path.join(goc, "to_khai"),
@@ -264,8 +292,6 @@ def worker(d):
                     traceback.print_exc()
                     print(f"\n❌ LỖI tờ khai: {e}")
                     loi.append(f"{mst} tờ khai: {e}")
-            if "gnt" in jobs:
-                print("\n>>> Giấy nộp tiền: chưa hỗ trợ trên cổng dichvucong mới (đang phát triển)")
         if tong_hd:
             print(f"\n{'=' * 60}\n TỔNG HÓA ĐƠN ĐÃ TẢI\n{'=' * 60}")
             for m, k in tong_hd:
@@ -377,52 +403,91 @@ def _num(s):
         return None
 
 
+def ho_so(mst):
+    """Danh sách hồ sơ tra cứu trên dichvucong (2 tab DVC / thuế điện tử)."""
+    jp = os.path.join(out_dir(), mst, "to_khai", "tokhai", "ds_ho_so.json")
+    if not os.path.exists(jp):
+        return []
+
+    def col(r, *keys):
+        for want in keys:
+            for k in r:
+                if not k.startswith("_") and want.lower() in k.lower() and r[k]:
+                    return r[k]
+        return ""
+    out = []
+    for r in json.load(open(jp, encoding="utf-8")):
+        raw = [x for x in (r.get("_raw") or []) if x]
+        ngay = col(r, "Ngày nộp", "Ngày gửi", "Thời gian nộp", "Ngày")
+        ma = col(r, "Mã hồ sơ", "Mã giao dịch", "Số hồ sơ")
+        tk = col(r, "Tờ khai", "Tên hồ sơ") or col(r, "Tên TTHC", "Thủ tục")
+        ky = col(r, "Kỳ")
+        if raw:  # tiêu đề cột không khớp -> đoán theo nội dung ô
+            ngay = ngay or next((x for x in raw if re.search(r"\d{2}/\d{2}/\d{4}", x)), "")
+            ma = ma or next((x for x in raw if re.fullmatch(r"[\w-]{10,}", x) and re.search(r"\d{6}", x)), "")
+            ky = ky or next((x for x in raw if re.fullmatch(r"(Q\w*\s*)?\d{1,2}/\d{4}|\d{4}", x)), "")
+            tk = tk or max((x for x in raw if re.search(r"[A-Za-zÀ-ỹ]{3}", x) and x not in (ngay, ma)), key=len, default="")
+        m = re.search(r"(\d{2})/(\d{2})/(\d{4})", ngay or "")
+        ten = f"{tk} {col(r, 'Tên TTHC')}".lower()
+        f = (r.get("_files") or [""])[0]
+        out.append({"to_khai": tk, "ky": ky, "loai": col(r, "Loại"), "lan": col(r, "Lần"), "ma_ho_so": ma,
+                    "trang_thai": col(r, "Trạng thái", "Tình trạng"), "nguon": r.get("_nguon", ""),
+                    "ngay_lap": f"{m[3]}-{m[2]}-{m[1]}" if m else ngay, "ngay_nop": ngay,
+                    "file": f, "ten_file": os.path.basename(f), "files": r.get("_files") or [],
+                    "la_gnt": bool(re.search(r"nộp tiền|gnt|chứng từ nộp|nộp thuế|nộp nsnn", ten)),
+                    "chi_tiet": " | ".join(raw)})
+    return out
+
+
+def _doc_to_khai(f):
+    """Đọc thông tin + chỉ tiêu chính từ file tờ khai XML (hoặc zip chứa XML)."""
+    for _, data in _xml_texts(f):
+        try:
+            r = _root(data)
+        except Exception:
+            continue
+        ma, ten = _first(r, "maTKhai"), _first(r, "tenTKhai")
+        if not (ma or ten):
+            continue
+        loai = _first(r, "loaiTKhai")
+        row = {"to_khai": f"{_first(r, 'mauTKhai') or ma} - {ten}".strip(" -"),
+               "ky": _first(r, "kyKKhai"), "kieu_ky": _first(r, "kieuKy"),
+               "loai": {"C": "Chính thức", "B": "Bổ sung"}.get(loai, loai),
+               "lan": _first(r, "soLan"), "ngay_lap": _first(r, "ngayLapTKhai", "ngayKy"), "xml": f}
+        for c in CT:
+            row[f"ct{c}"] = _num(_first(r, f"ct{c}"))
+        return row
+    return None
+
+
 def to_khai(mst):
     d = os.path.join(out_dir(), mst, "to_khai", "tokhai")
-    rows = []
-    for f in sorted(glob.glob(os.path.join(d, "*"))):
-        base = {"file": f, "ten_file": os.path.basename(f)}
-        xs = _xml_texts(f)
-        if not xs:
-            rows.append({**base, "to_khai": os.path.basename(f)})
+    rows, dung = [], set()
+    for h in ho_so(mst):
+        if h["la_gnt"]:
             continue
-        for _, data in xs:
-            try:
-                r = _root(data)
-            except Exception:
-                continue
-            ma, ten = _first(r, "maTKhai"), _first(r, "tenTKhai")
-            kieu, ky = _first(r, "kieuKy"), _first(r, "kyKKhai")
-            loai = _first(r, "loaiTKhai")
-            row = {**base, "to_khai": f"{_first(r, 'mauTKhai') or ma} - {ten}".strip(" -"),
-                   "ky": ky, "kieu_ky": kieu,
-                   "loai": {"C": "Chính thức", "B": "Bổ sung"}.get(loai, loai),
-                   "lan": _first(r, "soLan"), "ngay_lap": _first(r, "ngayLapTKhai", "ngayKy")}
-            for c in CT:
-                row[f"ct{c}"] = _num(_first(r, f"ct{c}"))
-            rows.append(row)
-    jp = os.path.join(out_dir(), mst, "to_khai", "tokhai", "ds_ho_so.json")
-    if os.path.exists(jp):
-        def col(r, *keys):
-            for k in r:
-                if any(x.lower() in k.lower() for x in keys):
-                    return r[k]
-            return ""
-        for r in json.load(open(jp, encoding="utf-8")):
-            ngay = col(r, "Ngày nộp", "Ngày gửi", "Ngày")
-            m = re.match(r"(\d{2})/(\d{2})/(\d{4})", ngay or "")
-            rows.append({"to_khai": col(r, "Tờ khai") or col(r, "Tên TTHC"), "ky": col(r, "Kỳ"),
-                         "loai": col(r, "Loại"), "lan": col(r, "Lần"), "ma_ho_so": col(r, "Mã hồ sơ"),
-                         "trang_thai": col(r, "Trạng thái"), "nguon": r.get("_nguon", ""),
-                         "ngay_lap": f"{m[3]}-{m[2]}-{m[1]}" if m else ngay,
-                         "file": (r.get("_files") or [""])[0], "ten_file": os.path.basename((r.get("_files") or [""])[0])})
+        for f in h["files"]:
+            x = _doc_to_khai(f) if os.path.isfile(f) else None
+            if x:
+                h.update({k: v for k, v in x.items() if v not in (None, "") and (k != "ngay_lap" or not h["ngay_lap"])})
+                h["file"], h["ten_file"] = f, os.path.basename(f)
+                break
+        dung.update(os.path.abspath(f) for f in h["files"])
+        rows.append(h)
+    for f in sorted(glob.glob(os.path.join(d, "*"))):  # file tờ khai lẻ (không gắn hồ sơ)
+        if f.endswith(".json") or os.path.abspath(f) in dung:
+            continue
+        x = _doc_to_khai(f)
+        rows.append({"file": f, "ten_file": os.path.basename(f), "nguon": "File", **(x or {"to_khai": os.path.basename(f)})})
     rows.sort(key=lambda r: r.get("ngay_lap") or "", reverse=True)
     return rows
 
 
 def gnt(mst):
     d = os.path.join(out_dir(), mst, "to_khai", "gnt")
-    rows = []
+    rows = [{"so_ct": r["ma_ho_so"], "ngay_nop": r["ngay_nop"], "noi_dung": r["to_khai"] or r["chi_tiet"],
+             "trang_thai": r["trang_thai"], "nguon": r["nguon"], "file": r["file"], "ten_file": r["ten_file"]}
+            for r in ho_so(mst) if r["la_gnt"]]
     for f in sorted(glob.glob(os.path.join(d, "*"))):
         row = {"file": f, "ten_file": os.path.basename(f),
                "ngay_tai": time.strftime("%d/%m/%Y", time.localtime(os.path.getmtime(f)))}
@@ -439,6 +504,31 @@ def gnt(mst):
                 pass
         rows.append(row)
     return rows
+
+
+@app.get("/api/tokhai/ct")
+def api_tokhai_ct():
+    f = os.path.abspath(request.args["file"])
+    if not f.startswith(os.path.abspath(out_dir())) or not os.path.isfile(f):
+        abort(404)
+    for _, data in _xml_texts(f):
+        try:
+            r = _root(data)
+        except Exception:
+            continue
+        ct = {}
+        for e in r.iter():
+            tag = e.tag.split("}")[-1]
+            if re.fullmatch(r"ct\d+[a-z]?", tag, re.I) and (e.text or "").strip() and tag.lower() not in ct:
+                ct[tag.lower()] = (e.text or "").strip()
+        if not ct:
+            continue
+        info = {k: _first(r, *v) for k, v in {
+            "ten_tk": ("tenTKhai",), "mau": ("mauTKhai", "maTKhai"), "ky": ("kyKKhai",), "kieu_ky": ("kieuKy",),
+            "loai": ("loaiTKhai",), "lan": ("soLan",), "mst": ("mst",), "ten_nnt": ("tenNNT",),
+            "ngay_lap": ("ngayLapTKhai", "ngayKy")}.items()}
+        return jsonify(info=info, ct=ct)
+    return jsonify(info={}, ct={})
 
 
 @app.get("/api/data/<kind>")
@@ -481,6 +571,14 @@ def api_export():
                     x.number_format = "#,##0"
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
+    if d.get("save", True):  # cửa sổ app không tải file kiểu trình duyệt -> ghi thẳng ra thư mục rồi mở
+        thu_muc = os.path.join(out_dir(), "Xuat_Excel")
+        os.makedirs(thu_muc, exist_ok=True)
+        ten = re.sub(r'[\\/:*?"<>|]+', "_", d.get("title", "du_lieu"))
+        fp = os.path.join(thu_muc, f"{ten}_{time.strftime('%Y%m%d_%H%M%S')}.xlsx")
+        wb.save(fp)
+        _mo(fp)
+        return jsonify(ok=True, path=fp)
     bio = io.BytesIO()
     wb.save(bio)
     bio.seek(0)

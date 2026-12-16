@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -239,16 +239,20 @@ def worker(d):
                         print(f"\n❌ LỖI hóa đơn {loai}: {e}")
                         loi.append(f"{mst} HĐ {loai}: {e}")
                 tai_hoa_don.close()
-            lk = [k for k in ("tokhai", "gnt") if k in jobs]
-            if lk:
+            if "tokhai" in jobs:
                 import tai_to_khai
+                print("\n>>> Tờ khai / hồ sơ (dichvucong.gdt.gov.vn)")
                 try:
-                    tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, loai=lk, an=d.get("an", False),
-                                              out=os.path.join(goc, "to_khai"), profile=os.path.join(PROFILES, mst)),
+                    tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, an=d.get("an", True),
+                                              out=os.path.join(goc, "to_khai"),
+                                              profile=os.path.join(DATA, "profiles_dvc", mst)),
                                     get_pw("etax", a["etax_user"]))
                 except Exception as e:
                     traceback.print_exc()
-                    loi.append(f"{mst} eTax: {e}")
+                    print(f"\n❌ LỖI tờ khai: {e}")
+                    loi.append(f"{mst} tờ khai: {e}")
+            if "gnt" in jobs:
+                print("\n>>> Giấy nộp tiền: chưa hỗ trợ trên cổng dichvucong mới (đang phát triển)")
         print("\n✔ HOÀN TẤT" + ("" if not loi else "\nLỗi:\n  " + "\n  ".join(loi)))
     finally:
         JOB.status = "Xong" if not loi else f"Xong ({len(loi)} lỗi)"
@@ -378,6 +382,21 @@ def to_khai(mst):
             for c in CT:
                 row[f"ct{c}"] = _num(_first(r, f"ct{c}"))
             rows.append(row)
+    jp = os.path.join(out_dir(), mst, "to_khai", "tokhai", "ds_ho_so.json")
+    if os.path.exists(jp):
+        def col(r, *keys):
+            for k in r:
+                if any(x.lower() in k.lower() for x in keys):
+                    return r[k]
+            return ""
+        for r in json.load(open(jp, encoding="utf-8")):
+            ngay = col(r, "Ngày nộp", "Ngày gửi", "Ngày")
+            m = re.match(r"(\d{2})/(\d{2})/(\d{4})", ngay or "")
+            rows.append({"to_khai": col(r, "Tờ khai") or col(r, "Tên TTHC"), "ky": col(r, "Kỳ"),
+                         "loai": col(r, "Loại"), "lan": col(r, "Lần"), "ma_ho_so": col(r, "Mã hồ sơ"),
+                         "trang_thai": col(r, "Trạng thái"), "nguon": r.get("_nguon", ""),
+                         "ngay_lap": f"{m[3]}-{m[2]}-{m[1]}" if m else ngay,
+                         "file": (r.get("_files") or [""])[0], "ten_file": os.path.basename((r.get("_files") or [""])[0])})
     rows.sort(key=lambda r: r.get("ngay_lap") or "", reverse=True)
     return rows
 
@@ -577,6 +596,28 @@ def gdt_check():
         c.close()
 
 
+def dvc_check():
+    """Kiểm tra form đăng nhập dichvucong thật (KHÔNG gửi đăng nhập): mở form, đọc captcha ảnh."""
+    import tai_to_khai
+    d = tai_to_khai.Dvc(os.path.join(DATA, "profiles_dvc", "_check"))
+    try:
+        p = d.page
+        p.goto(tai_to_khai.BASE + "login", wait_until="domcontentloaded", timeout=60000)
+        p.wait_for_timeout(1500)
+        p.locator("[onclick*='dangNhapLDAP']").first.click()
+        m = p.locator("#modalLdap")
+        for n in ("tenDN", "matKhau", "captcha"):
+            m.locator(f"input[name='{n}']").wait_for(state="visible", timeout=10000)
+        p.wait_for_function("()=>{const i=document.querySelector('#image-capt');return i&&i.complete&&i.naturalWidth>0}",
+                            timeout=10000)
+        png = m.locator("#image-capt").screenshot()
+        import base64
+        print("captcha OCR =", d.ocr_img(m.locator("#image-capt")), "| PNG:", base64.b64encode(png).decode())
+        print("DVC CHECK OK")
+    finally:
+        d.close()
+
+
 def main():
     threading.Thread(target=lambda: app.run(port=PORT, threaded=True), daemon=True).start()
     time.sleep(1)
@@ -594,6 +635,13 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--dvc-check" in sys.argv:
+        try:
+            dvc_check()
+            os._exit(0)
+        except Exception:
+            traceback.print_exc()
+            os._exit(1)
     if "--gdt-check" in sys.argv:
         try:
             gdt_check()

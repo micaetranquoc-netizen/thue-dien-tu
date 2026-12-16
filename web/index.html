@@ -130,7 +130,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <label><input type="checkbox" id="optXml" checked> Kèm XML + bảng kê hàng hóa</label>
       <label><input type="checkbox" class="job" value="tokhai"> Tờ khai thuế</label>
       <label><input type="checkbox" class="job" value="gnt"> Giấy nộp tiền</label>
-      <label><input type="checkbox" id="optAn"> Ẩn trình duyệt eTax</label>
+      <label><input type="checkbox" id="optAn" checked> Ẩn trình duyệt khi tra cứu tờ khai</label>
     </div>
     <div class="tool"><button class="btn g" id="btnRun" onclick="runJob()">▶ Bắt đầu tải</button>
       <span class="badge" id="jobStatus"></span><span class="sp"></span>
@@ -360,7 +360,8 @@ async function loadBk(){const l=$('#bkLoai').value;let rows=(await fetchAll('ban
 async function loadTk(){const rows=(await fetchAll('tokhai')).filter(r=>inRange(r.ngay_lap));rows.forEach(r=>r.ngay_vn=vn(r.ngay_lap));
   const ct=[['22','Khấu trừ kỳ trước'],['23','Giá trị mua vào'],['24','Thuế GTGT mua vào'],['25','Khấu trừ kỳ này'],['34','Doanh thu bán ra'],['35','Thuế GTGT bán ra'],['37','Đ. chỉnh giảm'],['38','Đ. chỉnh tăng'],['40','Phải nộp trong kỳ'],['43','Khấu trừ chuyển kỳ sau']];
   grid('gTk',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'to_khai',t:'Tờ khai',w:260},...ct.map(([c,s])=>({k:'ct'+c,t:`[${c}]`,s})),
-    {k:'ky',t:'Kỳ tính thuế'},{k:'loai',t:'Loại tờ khai',opts:1},{k:'lan',t:'Lần'},{k:'ngay_vn',t:'Ngày lập'},
+    {k:'ky',t:'Kỳ tính thuế'},{k:'loai',t:'Loại tờ khai',opts:1},{k:'lan',t:'Lần'},{k:'ngay_vn',t:'Ngày nộp'},
+    {k:'ma_ho_so',t:'Mã hồ sơ'},{k:'trang_thai',t:'Trạng thái',opts:1},{k:'nguon',t:'Nguồn',opts:1},
     {k:'file',t:'File',nofilter:1,noexp:1,r:r=>fileLink(r.file,(r.ten_file||'').split('.').pop().toUpperCase())}],rows,'to_khai')}
 async function loadGnt(){const rows=await fetchAll('gnt');
   grid('gGnt',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'so_ct',t:'Số chứng từ'},{k:'ngay_nop',t:'Ngày nộp'},{k:'noi_dung',t:'Nội dung',w:280},

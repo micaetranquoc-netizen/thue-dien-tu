@@ -40,7 +40,7 @@ jobs:
           Write-Host "Selftest OK"
       - name: Test cài đặt im lặng
         run: |
-          $setup = Get-ChildItem dist\ThueDienTu-Setup-*.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist\HDMAX-Setup-*.exe | Select-Object -First 1
           $s = Start-Process $setup.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /TASKS=desktopicon" -PassThru
           if (-not $s.WaitForExit(300000)) { throw "Cài đặt quá 5 phút" }
           $exe = "$env:LOCALAPPDATA\Programs\ThueDienTu\ThueDienTu.exe"
@@ -68,16 +68,16 @@ jobs:
           Write-Host "exit=$($p.ExitCode)"
       - uses: actions/upload-artifact@v4
         with:
-          name: ThueDienTu-Setup
-          path: dist/ThueDienTu-Setup-*.exe
+          name: HDMAX-Setup
+          path: dist/HDMAX-Setup-*.exe
       - name: Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION }}
-          name: Thuế điện tử ${{ env.APP_VERSION }}
+          name: HDMAX ${{ env.APP_VERSION }}
           body: |
-            Tải file **ThueDienTu-Setup-${{ env.APP_VERSION }}.exe** bên dưới, chạy để cài đặt.
+            Tải file **HDMAX-Setup-${{ env.APP_VERSION }}.exe** bên dưới, chạy để cài đặt.
             Không cần Python, không cần quyền admin.
           make_latest: true
-          files: dist/ThueDienTu-Setup-*.exe
+          files: dist/HDMAX-Setup-*.exe

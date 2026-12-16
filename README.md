@@ -1,7 +1,7 @@
-# Thuế điện tử – Hóa đơn · Bảng kê · Tờ khai · Giấy nộp tiền
+# HDMAX – tải hóa đơn, tờ khai, giấy nộp tiền
 
 ## Người dùng
-1. Tải **ThueDienTu-Setup-x.y.z.exe** (mục Releases hoặc Actions → Artifacts) → chạy cài đặt (không cần quyền admin, không cần Python).
+1. Tải **HDMAX-Setup-x.y.z.exe** (mục Releases hoặc Actions → Artifacts) → chạy cài đặt (không cần quyền admin, không cần Python).
 2. Mở **Thue dien tu** trên Desktop.
 3. Lần đầu ứng dụng tự mở **Quản lý MST** → thêm MST + mật khẩu (lưu 1 lần, an toàn trong Windows). Thêm/sửa/xóa MST bất cứ lúc nào bằng nút "Quản lý MST".
 4. Chọn MST, khoảng ngày → tab **Tải dữ liệu** → Bắt đầu tải. Xem/lọc/xuất Excel ở các tab còn lại.

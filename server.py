@@ -1,4 +1,4 @@
-"""Ứng dụng Thuế điện tử (giao diện web chạy trong cửa sổ riêng).
+"""Ứng dụng HDMAX (giao diện web chạy trong cửa sổ riêng).
 Chạy: python server.py"""
 import builtins, platform, glob, io, json, logging, os, re, sys, threading, time, traceback, zipfile
 from argparse import Namespace
@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -524,7 +524,7 @@ def _do_update():
     try:
         l = _latest()
         UPD.update(state="download", pct=0, msg=f"Đang tải bản {l['version']}...")
-        fp = os.path.join(tempfile.gettempdir(), f"ThueDienTu-Setup-{l['version']}.exe")
+        fp = os.path.join(tempfile.gettempdir(), f"HDMAX-Setup-{l['version']}.exe")
         with requests.get(l["url"], stream=True, timeout=60, headers={"User-Agent": "ThueDienTu"}) as r:
             r.raise_for_status()
             total = int(r.headers.get("content-length") or l["size"] or 0)
@@ -584,7 +584,7 @@ def selftest():
     time.sleep(2)
     import urllib.request
     html = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/").read().decode()
-    assert "Thuế điện tử" in html
+    assert "HDMAX" in html
     json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/config").read())
     if "--browser" in sys.argv:  # thử mở Edge qua Playwright trong bản đóng gói
         from playwright.sync_api import sync_playwright
@@ -644,7 +644,7 @@ def main():
     url = f"http://127.0.0.1:{PORT}/"
     try:
         import webview
-        webview.create_window(f"Thuế điện tử {VERSION}", url, width=1400, height=860, maximized=True)
+        webview.create_window(f"HDMAX {VERSION}", url, width=1400, height=860, maximized=True)
         webview.start()
     except ImportError:
         import webbrowser

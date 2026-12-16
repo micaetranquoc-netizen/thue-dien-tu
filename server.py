@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.2"
+VERSION = "1.7.3"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -383,6 +383,10 @@ def xml_meta(zp):
                         link = t
                         break
             m.update(ma_tc=ma, link_tc=link or link_ncc, link_rieng=bool(link))
+            nm = r.find(".//NMua")
+            if nm is not None:
+                m["xml_ten_mua"] = _first(nm, "Ten") or _first(nm, "HVTNMHang")
+                m["xml_mst_mua"] = _first(nm, "MST")
     except Exception:
         pass
     _META[zp] = (mt, m)
@@ -444,7 +448,7 @@ def invoices(mst, loai):
             "key": k, "ky_hieu": f"{x.get('khmshdon', '')}{x.get('khhdon', '')}", "so": str(x.get("shdon") or ""),
             "ngay": (x.get("tdlap") or "")[:10], "ngay_goc": goc,
             "mst_ban": x.get("nbmst"), "ten_ban": x.get("nbten"),
-            "mst_mua": x.get("nmmst"), "ten_mua": x.get("nmten"),
+            "mst_mua": x.get("nmmst"), "ten_mua": x.get("nmten") or x.get("nmtnmua"),
             "chua_thue": x.get("tgtcthue"), "thue": x.get("tgtthue"),
             "ck": x.get("ttcktmai") or x.get("tgtcktmai") or 0, "phi": x.get("tgtphi") or 0,
             "tong": x.get("tgtttbso"),
@@ -454,6 +458,11 @@ def invoices(mst, loai):
             "file": f if os.path.exists(f) else "",
             **({k: v for k, v in xml_meta(f).items()} if os.path.exists(f) else {}),
             "pdf": _pdf_of(f) if os.path.exists(_pdf_of(f)) else ""})
+        r = rows[-1]
+        if not r["ten_mua"]:
+            r["ten_mua"] = r.get("xml_ten_mua") or ("Bán cho người tiêu dùng" if loai == "ban" else "")
+        if not r["mst_mua"]:
+            r["mst_mua"] = r.get("xml_mst_mua") or ""
     rows.sort(key=lambda r: r["ngay"])
     return rows
 

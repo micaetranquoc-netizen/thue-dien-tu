@@ -425,6 +425,10 @@ class GdtClient:
 CLIENT = None
 
 
+class LoiDangNhap(Exception):
+    """Không đăng nhập được -> dừng cả lượt tải (không thử lại từng kỳ)."""
+
+
 def close():
     global CLIENT
     if CLIENT:
@@ -445,13 +449,23 @@ def thang(tu, den, max_days=0):
 def run(a, pwd):
     global CLIENT
     tu, den = (datetime.strptime(x, "%d/%m/%Y") for x in (a.tu, a.den))
-    if not getattr(a, "skip_login", False) or CLIENT is None:
+    if not getattr(a, "skip_login", False):
         close()
-        prof = os.path.join(DATA, "profiles_hd", a.user)
-        os.makedirs(prof, exist_ok=True)
-        CLIENT = GdtClient(prof, visible=getattr(a, "hien", False))
-        CLIENT.login(a.user, pwd)
-    c = CLIENT
+
+    class _Lazy:  # chỉ mở Edge + đăng nhập khi thật sự cần gọi cổng thuế
+        def __getattr__(self, name):
+            global CLIENT
+            if CLIENT is None:
+                prof = os.path.join(DATA, "profiles_hd", a.user)
+                os.makedirs(prof, exist_ok=True)
+                CLIENT = GdtClient(prof, visible=getattr(a, "hien", False))
+                try:
+                    CLIENT.login(a.user, pwd)
+                except Exception as e:
+                    close()
+                    raise LoiDangNhap(str(e)) from None
+            return getattr(CLIENT, name)
+    c = _Lazy()
     kind = "sold" if a.loai == "ban" else "purchase"
 
     if kind == "purchase":  # cổng tách hóa đơn mua vào theo kết quả kiểm tra
@@ -460,21 +474,43 @@ def run(a, pwd):
     else:
         nhom_tra = [("Có mã + Không mã", "query", 0, ""), ("Máy tính tiền", "sco-query", 10, "")]
     key = lambda x: (x.get("nbmst"), x.get("khmshdon"), x.get("khhdon"), x.get("shdon"))
-    gom, loi_tra = {}, []
+    os.makedirs(a.out, exist_ok=True)
+    thieu = getattr(a, "thieu", False)
+    cp = os.path.join(a.out, "da_tra_cuu.json")  # các khoảng ngày đã tra đủ
+    cache = json.load(open(cp, encoding="utf-8")) if os.path.exists(cp) else {}
+    jp0 = os.path.join(a.out, f"danh_sach_{a.loai}.json")
+    cu0 = json.load(open(jp0, encoding="utf-8")) if thieu and os.path.exists(jp0) else []
+
+    kstr = lambda x: "|".join(str(v) for v in key(x))
+    cu_map = {kstr(x): x for x in cu0}
+
+    gom, loi_tra, bo_qua = {}, [], 0
     for ten, fam, max_days, extra in nhom_tra:
         dem = 0
         for t1, t2 in thang(tu, den, max_days):
-            try:
-                items = c.query(fam, kind, t1, t2, extra)
-            except RuntimeError as e:
-                print(f"  {ten} ({fam}{extra}) {t1:%d/%m}-{t2:%d/%m}: lỗi {e}")
-                loi_tra.append(f"{ten} {t1:%d/%m}-{t2:%d/%m}")
-                continue
+            ck = f"{a.loai}|{fam}{extra}|{t1:%Y-%m-%d}|{t2:%Y-%m-%d}"
+            o = cache.get(ck) or {}
+            ks = o.get("keys") if isinstance(o, dict) else None
+            if (thieu and ks is not None and o.get("luc", "") >= f"{t2 + timedelta(days=15):%Y-%m-%d}"
+                    and all(k in cu_map for k in ks)):
+                items = [cu_map[k] for k in ks]  # kỳ đã tra đủ -> dùng lại danh sách đã lưu
+                bo_qua += 1
+            else:
+                try:
+                    items = c.query(fam, kind, t1, t2, extra)
+                    cache[ck] = {"luc": f"{datetime.now():%Y-%m-%d}", "keys": [kstr(x) for x in items]}
+                    json.dump(cache, open(cp, "w", encoding="utf-8"), indent=0)
+                except RuntimeError as e:
+                    print(f"  {ten} ({fam}{extra}) {t1:%d/%m}-{t2:%d/%m}: lỗi {e}")
+                    loi_tra.append(f"{ten} {t1:%d/%m}-{t2:%d/%m}")
+                    continue
             for it in items:
                 gom.setdefault(key(it), it)
             dem += len(items)
         print(f"  {ten}{' [' + extra.strip(';') + ']' if extra else ''}: {dem} hóa đơn")
     ds = list(gom.values())
+    if bo_qua:
+        print(f"  (bỏ qua {bo_qua} khoảng ngày đã tải đủ trước đó – dùng lại danh sách đã lưu)")
     for it in ds:
         tt = it.get("ttxly")
         it["nhom"] = ("Máy tính tiền" if it.get("_pre") == "sco-query" or tt == 8
@@ -514,7 +550,11 @@ def run(a, pwd):
                 kq["xml_loi"] += 1
                 print(f"[{i}/{len(ds)}] không tải được XML {name}")
             time.sleep(1)
-        tao_bang_ke(xml_dir, os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx"))
+        bk = os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx")
+        if kq["xml_moi"] or not os.path.exists(bk) or not thieu:
+            tao_bang_ke(xml_dir, bk)
+        else:
+            print("Bảng kê: không có XML mới, giữ bảng kê cũ")
     in_tong_ket(kq, csv_path)
     return kq
 

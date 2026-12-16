@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -271,7 +271,7 @@ def worker(d):
                     try:
                         kq = tai_hoa_don.run(Namespace(user=mst, tu=tu, den=den, loai=loai, khong_xml=not d.get("xml", True),
                                                   out=os.path.join(goc, "hoa_don"), skip_login=da,
-                                                  hien=d.get("hien", False)), pw)
+                                                  hien=d.get("hien", False), thieu=d.get("thieu", True)), pw)
                         da = True
                         if kq:
                             tong_hd.append((mst, kq))

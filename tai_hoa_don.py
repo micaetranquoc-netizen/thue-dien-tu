@@ -410,6 +410,45 @@ class GdtClient:
             if not state or not datas:
                 return out
 
+    def _xml_url(self, it):
+        q = urllib.parse.urlencode({k: it.get(k) or "" for k in ("nbmst", "khhdon", "shdon", "khmshdon")})
+        return f"{API}/{it.get('_pre', 'query')}/invoices/export-xml?{q}"
+
+    def export_xml_many(self, items, conc=4):
+        """Tải XML song song (conc luồng) trong trang. Trả list: bytes | None, và số lần bị 429."""
+        urls = [self._xml_url(it) for it in items]
+        hs = [self._headers("Xuất xml") for _ in urls]
+        self._trang()
+        self._cua_toi.update(urls)
+        try:
+            res = self.page.evaluate("""async (a) => {
+                const res = new Array(a.urls.length); let i = 0;
+                async function w() {
+                  while (i < a.urls.length) {
+                    const k = i++;
+                    try {
+                      const r = await fetch(a.urls[k], {headers: a.hs[k], credentials: 'include',
+                                                        signal: AbortSignal.timeout(90000)});
+                      if (r.status != 200) { res[k] = {status: r.status}; continue; }
+                      const u = new Uint8Array(await r.arrayBuffer()); let s = '';
+                      for (let j = 0; j < u.length; j += 0x8000) s += String.fromCharCode.apply(null, u.subarray(j, j + 0x8000));
+                      res[k] = {status: 200, b64: btoa(s)};
+                    } catch (e) { res[k] = {status: 0}; }
+                  }
+                }
+                await Promise.all(Array.from({length: a.c}, w));
+                return res;
+            }""", {"urls": urls, "hs": hs, "c": conc})
+        except Exception as e:
+            print(f"  lỗi tải song song: {str(e)[:100]}")
+            return [None] * len(items), 0
+        out, n429 = [], 0
+        for r in res:
+            data = base64.b64decode(r["b64"]) if r and r.get("b64") else b""
+            out.append(data if data[:2] == b"PK" else None)
+            n429 += bool(r and r.get("status") == 429)
+        return out, n429
+
     def export_xml(self, it):
         q = urllib.parse.urlencode({k: it.get(k) or "" for k in ("nbmst", "khhdon", "shdon", "khmshdon")})
         for att in range(5):
@@ -535,20 +574,40 @@ def run(a, pwd):
     if not a.khong_xml:
         xml_dir = os.path.join(a.out, f"xml_{a.loai}")
         os.makedirs(xml_dir, exist_ok=True)
-        for i, it in enumerate(ds, 1):
-            name = f"{it['nbmst']}_{it['khmshdon']}{it['khhdon']}_{it['shdon']}.zip"
-            fp = os.path.join(xml_dir, name)
-            if os.path.exists(fp):
-                kq["xml_co_san"] += 1
-                continue
+        ten_f = lambda it: f"{it['nbmst']}_{it['khmshdon']}{it['khhdon']}_{it['shdon']}.zip"
+        can = [it for it in ds if not os.path.exists(os.path.join(xml_dir, ten_f(it)))]
+        kq["xml_co_san"] = len(ds) - len(can)
+        if can:
+            print(f"Tải XML: {len(can)} hóa đơn cần tải ({kq['xml_co_san']} đã có)")
+        conc, t0, xong, con_lai = 4, time.time(), 0, []
+        for i in range(0, len(can), 24):
+            lo = can[i:i + 24]
+            datas, n429 = c.export_xml_many(lo, conc)
+            for it, data in zip(lo, datas):
+                if data:
+                    open(os.path.join(xml_dir, ten_f(it)), "wb").write(data)
+                    kq["xml_moi"] += 1
+                else:
+                    con_lai.append(it)
+            xong += len(lo)
+            tg = max(time.time() - t0, 1)
+            print(f"  [{xong}/{len(can)}] đã tải {kq['xml_moi']} XML · {conc} luồng · ~{kq['xml_moi'] * 60 / tg:.0f} HĐ/phút")
+            if n429:
+                conc = max(1, conc - 2)
+                print(f"  cổng báo quá tải ({n429} lần 429) -> giảm còn {conc} luồng, nghỉ 15s")
+                time.sleep(15)
+            elif conc < 6:
+                conc += 1
+        if con_lai:
+            print(f"Thử lại {len(con_lai)} XML chưa tải được (từng cái)...")
+        for j, it in enumerate(con_lai, 1):
             data = c.export_xml(it)
             if data:
-                open(fp, "wb").write(data)
+                open(os.path.join(xml_dir, ten_f(it)), "wb").write(data)
                 kq["xml_moi"] += 1
-                print(f"[{i}/{len(ds)}] {name}")
             else:
                 kq["xml_loi"] += 1
-                print(f"[{i}/{len(ds)}] không tải được XML {name}")
+                print(f"  không tải được XML {ten_f(it)}")
             time.sleep(1)
         bk = os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx")
         if kq["xml_moi"] or not os.path.exists(bk) or not thieu:

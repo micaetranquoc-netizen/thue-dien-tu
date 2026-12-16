@@ -52,6 +52,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 .g a{color:var(--blue2);text-decoration:none;font-weight:600;cursor:pointer}
 .tool{display:flex;align-items:center;gap:8px;margin:8px 0}
 .tool .sp{flex:1}
+.g tr.tt td{background:#fff59d}.g tr.dc td{color:#c62828;font-weight:600}
 .sumrow td{font-weight:700;background:#eef4ff;position:sticky;bottom:0;border-top:2px solid #1b5fbf;white-space:nowrap}
 .ct td{padding:5px 8px}.ct td.n{text-align:right;white-space:nowrap;min-width:130px}.ct tr.h td{background:#eef4ff;font-weight:700}
 .ct td.m{color:#1b5fbf;font-weight:700;text-align:center;width:56px}
@@ -328,10 +329,10 @@ function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every(
   $('#'+id+'_pg').textContent=` ${st.page+1}/${pages} `;
   $$('#'+id+' .ps').forEach(b=>b.classList.toggle('b',+b.dataset.n==st.ps));
   const sums=c.map(col=>col.sum?r.reduce((s,x)=>s+(+x[col.k]||0),0):null);
-  $('#'+id+' tbody').innerHTML=show.map(row=>'<tr>'+c.map(col=>{const v=col.r?col.r(row):fmt(row[col.k]);
+  $('#'+id+' tbody').innerHTML=show.map(row=>'<tr'+(row.mau?' class="'+row.mau+'"':'')+'>'+c.map(col=>{const v=col.r?col.r(row):fmt(row[col.k]);
      return `<td class="${typeof row[col.k]=='number'?'n':''}" title="${String(row[col.k]??'').replace(/"/g,'')}">${v}</td>`}).join('')+'</tr>').join('')+
     (()=>{let f=sums.findIndex(x=>x!=null);if(f<1)f=c.length;
-      const don=id=='gHd'?'hóa đơn':'dòng',kq={};if(id=='gHd')r.forEach(x=>{if(x.kq)kq[x.kq]=(kq[x.kq]||0)+1});
+      const don=id=='gHd'?'hóa đơn':'dòng',kq={};if(id=='gHd')r.forEach(x=>{if(x.kq)kq[x.kq]=(kq[x.kq]||0)+1;if(x.mau){const t=x.lq_loai+' khác kỳ';kq[t]=(kq[t]||0)+1}});
       const ct=Object.entries(kq).map(([k,n])=>`${k}: ${n}`).join(' · ');
       return '<tr class="sumrow"><td colspan="'+f+'" style="text-align:left">TỔNG CỘNG: '+r.length.toLocaleString('vi-VN')+' '+don+(ct?' <span style="font-weight:400;color:#555">('+ct+')</span>':'')+'</td>'+
         c.slice(f).map((col,j)=>`<td class="n">${sums[f+j]!=null?fmt(sums[f+j]):''}</td>`).join('')+'</tr>'})();
@@ -362,12 +363,13 @@ const DUYET=['Chưa duyệt','Đã duyệt','Không duyệt'];
 async function loadHd(){const l=$('#hdLoai').value,goc=$('#hdGoc').checked;
   let rows=(await fetchAll('invoices','&loai='+l)).filter(r=>inRange(goc&&r.ngay_goc?r.ngay_goc:r.ngay));
   if($('#hdChua').checked)rows=rows.filter(r=>r.duyet=='Chưa duyệt');
-  rows.forEach(r=>r.ngay_vn=vn(r.ngay));const ban=l=='ban';
+  rows.forEach(r=>{r.ngay_vn=vn(r.ngay);r.kk=r.khac_ky?'Khác kỳ':''});const ban=l=='ban';
   grid('gHd',[{k:'_chk',t:'<input type="checkbox" id="hdAll">',nofilter:1,noexp:1,r:r=>`<input type="checkbox" class="hdc" data-key="${r.key}" data-mst="${r.mst}">`},
     ...(multi()?[{k:'mst',t:'MST tải'}]:[]),{k:'ngay_vn',t:'Ngày'},{k:'ky_hieu',t:'Ký hiệu HĐ'},{k:'so',t:'Số HĐ'},
     ban?{k:'mst_mua',t:'MST người mua'}:{k:'mst_ban',t:'MST người bán'},ban?{k:'ten_mua',t:'Người mua',w:260}:{k:'ten_ban',t:'Người bán',w:260},
     {k:'chua_thue',t:'Tiền C.Thuế',sum:1},{k:'thue',t:'Tiền Thuế',sum:1},{k:'ck',t:'Tiền CK.TM',sum:1},{k:'phi',t:'Tiền phí',sum:1},{k:'tong',t:'Tiền T.Toán',sum:1},
     {k:'trang_thai',t:'T.thái HĐ',opts:1},{k:'kq',t:'Kết quả k.tra',opts:1},
+    {k:'lq_loai',t:'TT/ĐC',opts:1},{k:'hd_goc',t:'HĐ gốc bị TT/ĐC',w:200},{k:'kk',t:'Khác kỳ',opts:1},
     {k:'duyet',t:'Duyệt nội bộ',opts:1,r:r=>`<select class="ed" data-f="duyet" data-key="${r.key}" data-mst="${r.mst}">${DUYET.map(d=>`<option ${d==r.duyet?'selected':''}>${d}</option>`).join('')}</select>`},
     {k:'dv',t:'HĐ DV',nofilter:1,r:r=>`<input type="checkbox" class="ed" data-f="dv" data-key="${r.key}" data-mst="${r.mst}" ${r.dv?'checked':''}>`},
     {k:'ghi_chu',t:'Ghi chú',w:160,r:r=>`<input class="ed" data-f="ghi_chu" data-key="${r.key}" data-mst="${r.mst}" value="${(r.ghi_chu||'').replace(/"/g,'&quot;')}" style="width:150px;padding:3px">`},

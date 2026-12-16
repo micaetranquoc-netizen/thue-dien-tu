@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.7"
+VERSION = "1.7.8"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -426,6 +426,12 @@ def xml_meta(zp):
                     m["loai_hd"] = "Có dòng chiết khấu"
                 elif km:
                     m["loai_hd"] = "Có hàng quà tặng/KM"
+            lq = r.find(".//TTHDLQuan")
+            if lq is not None:  # thông tin hóa đơn bị thay thế / bị điều chỉnh
+                m["lq_tc"] = _first(lq, "TCHDon")
+                m["lq_kh"] = (_first(lq, "KHMSHDCLQuan") or "") + (_first(lq, "KHHDCLQuan") or "")
+                m["lq_so"] = _first(lq, "SHDCLQuan") or ""
+                m["lq_ngay"] = (_first(lq, "NLHDCLQuan") or "")[:10]
             nlap = _first(r, "NLap")
             if re.match(r"\d{4}-\d{2}-\d{2}", nlap or ""):
                 m["nlap"] = nlap[:10]
@@ -483,6 +489,27 @@ def api_inv_pdf():
     return jsonify(ok=len(ok), loi=[f"{os.path.basename(a)}: {c}" for a, b, c in kq if not b])
 
 
+def _lien_quan(r, x):
+    """HĐ thay thế / điều chỉnh: ghi HĐ gốc, đánh dấu khác kỳ (tháng HĐ gốc ≠ tháng HĐ này)."""
+    tc = str(r.get("lq_tc") or "")
+    tt = x.get("tthai")
+    loai = "tt" if tc == "1" or tt == 2 else "dc" if tc == "2" or tt == 3 else ""
+    if not loai:
+        return
+    kh = r.get("lq_kh") or f"{x.get('khmshdgoc') or ''}{x.get('khhdgoc') or ''}"
+    so = r.get("lq_so") or str(x.get("shdgoc") or "")
+    ng = r.get("lq_ngay") or r.get("ngay_goc") or ""
+    r["ngay_goc"] = ng
+    ten = "Thay thế" if loai == "tt" else "Điều chỉnh"
+    r["lq_loai"] = ten
+    r["hd_goc"] = " ".join(t for t in (kh, ("số " + so) if so else "", ("ngày " + "/".join(ng[:10].split("-")[::-1])) if ng else "") if t)
+    khac = bool(ng) and ng[:7] != (r.get("ngay") or "")[:7]
+    r["khac_ky"] = khac
+    if khac:
+        r["mau"] = loai
+    r["lq_note"] = f"{ten} HĐ {r['hd_goc']}".strip() + (f" – KHÁC KỲ (gốc T{ng[5:7]}/{ng[:4]})" if khac else "")
+
+
 def invoices(mst, loai):
     p = os.path.join(out_dir(), mst, "hoa_don", f"danh_sach_{loai}.json")
     if not os.path.exists(p):
@@ -515,10 +542,12 @@ def invoices(mst, loai):
             for k in ("chua_thue", "thue", "tong"):
                 if isinstance(r[k], (int, float)):
                     r[k] = -abs(r[k])
-        if lh and "ghi_chu" not in n:
-            r["ghi_chu"] = lh
         if r.get("nlap"):  # ngày lập ghi trên XML hóa đơn là chuẩn
             r["ngay"] = r["nlap"]
+        _lien_quan(r, x)
+        auto = "; ".join(t for t in (r.get("lq_note"), lh) if t)
+        if auto and "ghi_chu" not in n:
+            r["ghi_chu"] = auto
         if not r["ten_mua"]:
             r["ten_mua"] = r.get("xml_ten_mua") or ("Bán cho người tiêu dùng" if loai == "ban" else "")
         if not r["mst_mua"]:
@@ -739,6 +768,12 @@ def api_export():
     for r in d["rows"]:
         vals = [r.get(c[0]) for c in d["cols"]]
         ws.append([v.get("text") if isinstance(v, dict) else v for v in vals])
+        if r.get("mau") in ("tt", "dc"):  # HĐ thay thế khác kỳ: nền vàng; điều chỉnh khác kỳ: chữ đỏ
+            for cell in ws[ws.max_row]:
+                if r["mau"] == "tt":
+                    cell.fill = PatternFill("solid", fgColor="FFF59D")
+                else:
+                    cell.font = Font(color="C62828", bold=True)
         for j, v in enumerate(vals, 1):
             if isinstance(v, dict) and v.get("url"):
                 cell = ws.cell(row=ws.max_row, column=j)

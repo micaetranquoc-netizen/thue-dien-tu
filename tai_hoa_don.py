@@ -101,14 +101,15 @@ class GdtClient:
             p.close()
 
     def solve(self, svg, tries_left):
-        """Trả (mã, nguồn). Ưu tiên bảng đã học; không có thì OCR; OCR thất bại nhiều -> hỏi người dùng."""
+        """Trả (mã, nguồn). Ký tự đã học lấy từ bảng; ký tự chưa biết đọc bằng OCR;
+        OCR không được -> hỏi người dùng."""
         code = captcha.solve(svg, interactive=False)
         if code:
             return code, "bảng"
         if tries_left > 1:
             ocr = captcha.ocr(self.svg_png(svg))
             if ocr and len(ocr) >= 4:
-                return ocr, "ocr"
+                return captcha.merge(svg, ocr), "ocr"
         return captcha.ask_user(svg), "người dùng"
 
     def login(self, user, pwd, tries=8):

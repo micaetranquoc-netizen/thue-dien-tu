@@ -47,6 +47,14 @@ def solve(svg, interactive=False):
     return ask_user(svg) if interactive else None
 
 
+def merge(svg, ocr_text):
+    """Ghép kết quả OCR với các ký tự đã học (ký tự đã học luôn đúng)."""
+    sigs = char_sigs(svg)
+    if len(sigs) != len(ocr_text):
+        return ocr_text
+    return "".join(_map.get(s, ch) for s, ch in zip(sigs, ocr_text))
+
+
 def learn(svg, code):
     """Gọi khi captcha đã được cổng chấp nhận: ghi nhớ mẫu từng ký tự."""
     sigs = char_sigs(svg)

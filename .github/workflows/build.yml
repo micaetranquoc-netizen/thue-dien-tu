@@ -55,7 +55,7 @@ jobs:
         run: |
           Remove-Item "$env:APPDATA\ThueDienTu\app.log" -ErrorAction SilentlyContinue
           $p = Start-Process "dist\ThueDienTu\ThueDienTu.exe" -ArgumentList "--gdt-check" -PassThru
-          if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; Write-Host "quá thời gian" }
+          if (-not $p.WaitForExit(300000)) { Stop-Process -Id $p.Id -Force; Write-Host "quá thời gian" }
           Get-Content "$env:APPDATA\ThueDienTu\app.log" -ErrorAction SilentlyContinue
           Write-Host "exit=$($p.ExitCode)"
       - uses: actions/upload-artifact@v4

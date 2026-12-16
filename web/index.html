@@ -152,7 +152,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="hdGoc" onchange="loadHd()"> Đưa HĐ ĐC/TT về kỳ gốc</label>
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="hdChua" onchange="loadHd()"> HĐ chưa duyệt</label>
       <span class="sp"></span>
-      <select id="hdBulk"><option value="">Với HĐ đã tích…</option><option>Đã duyệt</option><option>Chưa duyệt</option><option>Không duyệt</option><option value="dv1">Đánh dấu HĐ DV</option><option value="dv0">Bỏ HĐ DV</option></select>
+      <select id="hdBulk"><option value="">Với HĐ đã tích…</option><option>Đã duyệt</option><option>Chưa duyệt</option><option>Không duyệt</option><option value="dv1">Đánh dấu HĐ DV</option><option value="dv0">Bỏ HĐ DV</option><option value="pdf">Tạo PDF (bản thể hiện)</option></select>
       <button class="btn" onclick="bulkHd()">Áp dụng</button>
       <button class="btn g" onclick="exportGrid('hd')">Xuất Excel</button>
       <button class="btn" onclick="loadHd()">↻</button></div>
@@ -214,6 +214,12 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 </div></div>
 
 <!-- Modal hỏi -->
+<div class="modal" id="mHd"><div class="mbox" style="width:880px;height:92vh;display:flex;flex-direction:column">
+  <div class="tool"><h3 style="margin:0">Xem hóa đơn (bản thể hiện từ XML)</h3><span class="sp"></span>
+    <button class="btn" onclick="$('#hdFrame').contentWindow.print()">In</button><button class="btn g" id="hdXemPdf">Tạo PDF</button>
+    <button class="btn" onclick="$('#mHd').classList.remove('on')">Đóng</button></div>
+  <iframe id="hdFrame" style="flex:1;border:1px solid #ddd;margin-top:8px;width:100%"></iframe>
+</div></div>
 <div class="modal" id="mCt"><div class="mbox" style="width:980px">
   <div class="tool"><h3 style="margin:0" id="ctTitle">Chi tiết tờ khai</h3><span class="sp"></span>
     <button class="btn" onclick="ctExcel()">Xuất Excel</button><button class="btn" onclick="$('#mCt').classList.remove('on')">Đóng</button></div>
@@ -297,7 +303,7 @@ function openSub(sub){if(SEL.length)api('/api/open',{method:'POST',body:{path:CF
 /* ---------- grid ---------- */
 const fmt=v=>v==null||v===''?'':typeof v=='number'?v.toLocaleString('vi-VN',{maximumFractionDigits:2}):v;
 function grid(id,cols,rows,title){
-  const st=GRIDS[id]||{f:{},sort:null,ps:100,page:0};st.cols=cols;st.all=rows;st.title=title;st.page=0;GRIDS[id]=st;
+  const st=GRIDS[id]||{f:{},sort:null,ps:100,page:0};st.extra=cols.filter(c=>c.hide);cols=cols.filter(c=>!c.hide);st.cols=cols;st.all=rows;st.title=title;st.page=0;GRIDS[id]=st;
   const el=$('#'+id);
   el.innerHTML=`<div class="tool"><span class="mut" id="${id}_c"></span></div><div class="gwrap"><table class="g"><thead><tr>${
     cols.map((c,i)=>`<th data-i="${i}" style="${c.w?'min-width:'+c.w+'px':''}">${c.t}${c.s?`<small>${c.s}</small>`:''}</th>`).join('')}</tr><tr class="flt">${
@@ -330,9 +336,13 @@ function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every(
         c.slice(f).map((col,j)=>`<td class="n">${sums[f+j]!=null?fmt(sums[f+j]):''}</td>`).join('')+'</tr>'})();
   $('#'+id+'_c').textContent=`${r.length} trong ${st.all.length} dòng`}
 async function exportGrid(k){const id={hd:'gHd',bk:'gBk',tk:'gTk',gnt:'gGnt'}[k],st=GRIDS[id];if(!st)return;
-  const cc=st.cols.filter(c=>!c.noexp),cols=cc.map(c=>[c.k,(c.xt||c.t)+(c.s?' '+c.s:'')]);
+  const cc=st.cols.filter(c=>!c.noexp).concat(st.extra||[]),cols=cc.map(c=>[c.k,(c.xt||c.t)+(c.s?' '+c.s:'')]);
   const rows=cc.some(c=>c.xl)?st.view.map(r=>{const o={...r};cc.forEach(c=>{if(c.xl)o[c.k]=c.xl(r)});return o}):st.view;
   xuatExcel(st.title,cols,rows)}
+async function pdfHd(ps,open){toast(`Đang tạo ${ps.length} PDF…`);
+  const r=await (await api('/api/inv/pdf',{method:'POST',body:{paths:ps.map(decodeURIComponent),open}})).json();
+  toast(`Đã tạo ${r.ok} PDF`+(r.loi&&r.loi.length?` – lỗi ${r.loi.length}: ${r.loi[0]}`:''));if(r.ok)loadHd()}
+function xemHd(p){$('#hdFrame').src='/api/inv/view?path='+p;$('#hdXemPdf').onclick=()=>pdfHd([p],1);$('#mHd').classList.add('on')}
 const moUrl=u=>api('/api/openurl',{method:'POST',body:{url:u}});
 async function xuatExcel(title,cols,rows){const r=await (await api('/api/export',{method:'POST',body:{title,cols,rows,save:true}})).json();
   if(r.path)toast('Đã xuất Excel: '+r.path+' (đang mở)');else alert('Xuất Excel lỗi')}
@@ -363,13 +373,17 @@ async function loadHd(){const l=$('#hdLoai').value,goc=$('#hdGoc').checked;
     {k:'ncc',t:'NCC HĐĐT',opts:1},{k:'ma_tc',t:'Mã tra cứu'},
     {k:'link_tc',t:'HĐ gốc (PDF)',nofilter:1,xt:'Link tra cứu HĐ gốc',xl:r=>r.link_tc?{text:r.link_rieng?r.link_tc:'Trang tra cứu '+(r.ncc||''),url:r.link_tc}:'',
       r:r=>r.link_tc?`<a href="#" title="${r.link_tc}${r.ma_tc?' – mã: '+r.ma_tc:''}" onclick="moUrl(decodeURIComponent('${encodeURIComponent(r.link_tc)}'));return false">${r.link_rieng?'Tra cứu':'Trang NCC'}</a>`:''},
-    {k:'file',t:'XML',nofilter:1,xt:'File XML gốc',xl:r=>(r.xml||r.file)?{text:'Mở XML',url:r.xml||r.file}:'',r:r=>fileLink(r.xml||r.file,'XML')}],rows,'hoa_don_'+l);
+    {k:'file',t:'Chi tiết',nofilter:1,xt:'File XML gốc',xl:r=>(r.xml||r.file)?{text:'Mở XML',url:r.xml||r.file}:'',
+      r:r=>r.file?`${fileLink(r.xml||r.file,'XML')} · <a href="#" onclick="pdfHd(['${encodeURIComponent(r.file)}'],1);return false">PDF</a> · <a href="#" onclick="xemHd('${encodeURIComponent(r.file)}');return false">Xem</a>`:'<span style="color:#aaa">chưa có XML</span>'},
+    {k:'pdf',t:'PDF',hide:1,xt:'File PDF (bản thể hiện)',xl:r=>r.pdf?{text:'Mở PDF',url:r.pdf}:''}],rows,'hoa_don_'+l);
   $('#hdAll').onclick=e=>{e.stopPropagation();$$('#gHd .hdc').forEach(c=>c.checked=e.target.checked)}}
 async function saveNote(mst,keys,data){await api('/api/note',{method:'POST',body:{mst,keys,...data}});
   GRIDS.gHd.all.forEach(r=>{if(r.mst==mst&&keys.includes(r.key))Object.assign(r,data)})}
 $('#gHd').addEventListener('change',e=>{const t=e.target;if(!t.classList.contains('ed'))return;
   const v=t.type=='checkbox'?t.checked:t.value;saveNote(t.dataset.mst,[t.dataset.key],{[t.dataset.f]:v})});
 async function bulkHd(){const v=$('#hdBulk').value;if(!v)return;const ch=$$('#gHd .hdc:checked');if(!ch.length)return alert('Tích chọn hóa đơn trước');
+  if(v=='pdf'){const ks=new Set(ch.map(c=>c.dataset.key));const ps=GRIDS.gHd.all.filter(r=>ks.has(r.key)&&r.file).map(r=>encodeURIComponent(r.file));
+    if(!ps.length)return alert('Các HĐ đã tích chưa có XML');return pdfHd(ps,1)}
   const by={};ch.forEach(c=>(by[c.dataset.mst]=by[c.dataset.mst]||[]).push(c.dataset.key));
   const data=v=='dv1'?{dv:true}:v=='dv0'?{dv:false}:{duyet:v};
   for(const m in by)await saveNote(m,by[m],data);draw('gHd')}

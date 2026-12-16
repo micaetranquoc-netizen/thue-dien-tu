@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -389,6 +389,45 @@ def xml_meta(zp):
     return m
 
 
+def _pdf_of(zp):
+    return os.path.join(os.path.dirname(zp), "pdf", re.sub(r"\.(zip|xml)$", "", os.path.basename(zp), flags=re.I) + ".pdf")
+
+
+def _trong_out(p):
+    p = os.path.abspath(p)
+    if not p.startswith(os.path.abspath(out_dir())) or not os.path.isfile(p):
+        abort(404)
+    return p
+
+
+@app.get("/api/inv/view")
+def api_inv_view():
+    import hd_view
+    p = _trong_out(request.args["path"])
+    try:
+        return hd_view.html_hd(p)
+    except Exception as e:
+        return f"<p>Không đọc được XML: {e}</p>", 500
+
+
+@app.post("/api/inv/pdf")
+def api_inv_pdf():
+    import hd_view
+    ps = [_trong_out(p) for p in request.json.get("paths", [])]
+    nhom = {}
+    for p in ps:
+        nhom.setdefault(os.path.join(os.path.dirname(p), "pdf"), []).append(p)
+    kq = []
+    for d, ds in nhom.items():
+        kq += hd_view.tao_pdf(ds, d)
+    ok = [x[1] for x in kq if x[1]]
+    if request.json.get("open") and len(ok) == 1:
+        _mo(ok[0])
+    elif request.json.get("open") and ok:
+        _mo(os.path.dirname(ok[0]))
+    return jsonify(ok=len(ok), loi=[f"{os.path.basename(a)}: {c}" for a, b, c in kq if not b])
+
+
 def invoices(mst, loai):
     p = os.path.join(out_dir(), mst, "hoa_don", f"danh_sach_{loai}.json")
     if not os.path.exists(p):
@@ -413,7 +452,8 @@ def invoices(mst, loai):
             "kq": x.get("nhom") or TTXLY.get(x.get("ttxly"), x.get("ttxly") or ""),
             "duyet": n.get("duyet", "Chưa duyệt"), "dv": bool(n.get("dv")), "ghi_chu": n.get("ghi_chu", ""),
             "file": f if os.path.exists(f) else "",
-            **({k: v for k, v in xml_meta(f).items()} if os.path.exists(f) else {})})
+            **({k: v for k, v in xml_meta(f).items()} if os.path.exists(f) else {}),
+            "pdf": _pdf_of(f) if os.path.exists(_pdf_of(f)) else ""})
     rows.sort(key=lambda r: r["ngay"])
     return rows
 

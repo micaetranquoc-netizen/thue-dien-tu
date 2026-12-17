@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.7.9"
+VERSION = "1.8.0"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -197,6 +197,7 @@ class Job:
         self.question = None
         self.answer = None
         self.status = ""
+        self.tong = self.xong = 0  # số phần việc (MST × loại) cho thanh %
         self.lock = threading.Lock()
 
     def write(self, s):
@@ -234,8 +235,11 @@ def api_job():
     with JOB.lock:
         lines = JOB.log[since:]
         n = len(JOB.log)
-    return jsonify(running=JOB.running, log="".join(lines), next=n,
-                   question=JOB.question, status=JOB.status)
+    from dieu_khien import PROG
+    tong = max(JOB.tong, 1)
+    pct = 100.0 if not JOB.running and JOB.tong else min(99.9, 100.0 * (JOB.xong + PROG["sub"]) / tong)
+    return jsonify(running=JOB.running, log="".join(lines), next=n, question=JOB.question, status=JOB.status,
+                   pct=round(pct, 1), buoc=PROG["text"])
 
 
 @app.post("/api/job/stop")
@@ -278,6 +282,14 @@ def worker(d):
     accs = [a for a in c["accounts"] if a["mst"] in d["msts"]]
     jobs, tu, den = set(d["jobs"]), d["tu"], d["den"]
     loi, tong_hd = [], []
+    from dieu_khien import tien_do
+    JOB.tong = len(accs) * (len(jobs & {"mua", "ban"}) + bool(jobs & {"tokhai", "gnt"}))
+    JOB.xong = 0
+    tien_do(0, "Bắt đầu")
+
+    def xong_phan():
+        JOB.xong += 1
+        tien_do(0)
     try:
         for n, a in enumerate(accs, 1):
             mst = a["mst"]
@@ -291,8 +303,12 @@ def worker(d):
                 if not pw:
                     loi.append(f"{mst}: chưa lưu mật khẩu hóa đơn")
                 for loai in ("mua", "ban"):
-                    if loai not in jobs or not pw:
+                    if loai not in jobs:
                         continue
+                    if not pw:
+                        xong_phan()
+                        continue
+                    tien_do(0, f"{mst} – hóa đơn {'mua vào' if loai == 'mua' else 'bán ra'}")
                     print(f"\n>>> Hóa đơn {loai.upper()}")
                     try:
                         kq = tai_hoa_don.run(Namespace(user=mst, tu=tu, den=den, loai=loai, khong_xml=not d.get("xml", True),
@@ -307,6 +323,7 @@ def worker(d):
                         traceback.print_exc()
                         print(f"\n❌ LỖI hóa đơn {loai}: {e}")
                         loi.append(f"{mst} HĐ {loai}: {e}")
+                    xong_phan()
                 tai_hoa_don.close()
             if jobs & {"tokhai", "gnt"}:
                 import tai_to_khai
@@ -322,6 +339,7 @@ def worker(d):
                     traceback.print_exc()
                     print(f"\n❌ LỖI tờ khai: {e}")
                     loi.append(f"{mst} tờ khai: {e}")
+                xong_phan()
         if tong_hd:
             print(f"\n{'=' * 60}\n TỔNG HÓA ĐƠN ĐÃ TẢI\n{'=' * 60}")
             for m, k in tong_hd:

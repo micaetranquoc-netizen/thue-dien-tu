@@ -57,6 +57,12 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 .ct td{padding:5px 8px}.ct td.n{text-align:right;white-space:nowrap;min-width:130px}.ct tr.h td{background:#eef4ff;font-weight:700}
 .ct td.m{color:#1b5fbf;font-weight:700;text-align:center;width:56px}
 /* log */
+.prog{margin:10px 0;border:1px solid #c9d6ea;border-radius:8px;background:#f4f7fc;padding:10px 12px}
+.prog .bar{height:22px;background:#e2e8f2;border-radius:11px;overflow:hidden;position:relative}
+.prog .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1b5fbf,#3fa34d);transition:width .5s}
+.prog .bar b{position:absolute;inset:0;text-align:center;font:600 12px/22px Segoe UI,Arial;color:#10233f}
+.prog .st{margin-top:6px;font-size:13px;color:#344}
+#log.an{display:none}
 #log{background:#0f1720;color:#d5dde6;font:12px Consolas,monospace;padding:10px;border-radius:6px;height:calc(100vh - 470px);min-height:220px;overflow:auto;white-space:pre-wrap;margin:0}
 .chk{display:flex;gap:16px;flex-wrap:wrap}
 .chk label{display:flex;gap:6px;align-items:center;cursor:pointer}
@@ -141,9 +147,11 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
     <div class="tool"><button class="btn g" id="btnRun" onclick="runJob()">▶ Bắt đầu tải</button>
       <button class="btn" id="btnStop" onclick="stopJob()" disabled style="color:#c0392b;border-color:#e3a59f">⏹ Dừng tải</button>
       <span class="badge" id="jobStatus"></span><span class="sp"></span>
+      <button class="btn" id="btnLog" onclick="togLog()">📜 Hiện nhật ký</button>
       <button class="btn" onclick="copyLog()">📋 Sao chép log</button>
       <button class="btn" onclick="$('#log').textContent=''">Xóa log</button></div>
-    <pre id="log"></pre>
+    <div class="prog"><div class="bar"><i id="pgI"></i><b id="pgT">0%</b></div><div class="st" id="pgS">Chưa chạy</div></div>
+    <pre id="log" class="an"></pre>
   </section>
 
   <!-- TAB: hóa đơn -->
@@ -469,12 +477,15 @@ function quickJob(j){showTab('tai');startJob(j)}
 async function poll(){clearTimeout(POLL);const j=await (await api('/api/job?since='+NEXT)).json();NEXT=j.next;
   if(j.log){const l=$('#log');l.textContent+=j.log;l.scrollTop=l.scrollHeight}
   $('#jobStatus').textContent=j.status||'';$('#btnRun').disabled=j.running;
+  if(j.running||j.pct){const p=j.pct||0;$('#pgI').style.width=p+'%';$('#pgT').textContent=p.toFixed(p<100?1:0)+'%';
+    $('#pgS').textContent=j.running?(j.status||'')+(j.buoc?' · '+j.buoc:''):(j.status||'');}
   const bs=$('#btnStop');if(!j.running){bs.disabled=true;bs.textContent='⏹ Dừng tải'}else if(j.status!='Đang dừng…')bs.disabled=false;
   if(!j.question&&!j.running)$('#mAsk').classList.remove('on');
-  $('#jobbar').style.display=j.running&&CUR!='tai'?'block':'none';$('#jobbar').textContent='⏳ '+j.status;
+  $('#jobbar').style.display=j.running&&CUR!='tai'?'block':'none';$('#jobbar').textContent='⏳ '+(j.pct||0).toFixed(0)+'% · '+j.status+(j.buoc?' · '+j.buoc:'');
   if(j.question&&!$('#mAsk').classList.contains('on')){if(j.question.startsWith('CAPTCHA_SVG:')){$('#askTxt').innerHTML='Nhập mã captcha trong hình (chỉ cần vài lần, sau đó ứng dụng tự học):<div style="background:#fff;border:1px solid #ccc;margin-top:8px;display:inline-block">'+j.question.slice(12).replace(/<script/gi,'')+'</div>'}else $('#askTxt').textContent=j.question;$('#askIn').value='';$('#mAsk').classList.add('on');$('#askIn').focus()}
-  if(j.running)POLL=setTimeout(poll,800);else{reloadCur();if(WAS&&j.status)alert('Tải xong: '+j.status+'\nXem chi tiết ở khung nhật ký tab "Tải dữ liệu".')}WAS=j.running}
+  if(j.running)POLL=setTimeout(poll,800);else{reloadCur();if(WAS&&j.status)alert('Tải xong: '+j.status+'\nBấm "Hiện nhật ký" ở tab "Tải dữ liệu" để xem chi tiết.')}WAS=j.running}
 let WAS=false;
+function togLog(){const l=$('#log');l.classList.toggle('an');$('#btnLog').textContent=l.classList.contains('an')?'📜 Hiện nhật ký':'📜 Ẩn nhật ký';l.scrollTop=l.scrollHeight}
 async function sendAns(){await api('/api/answer',{method:'POST',body:{text:$('#askIn').value}});closeM('mAsk')}
 $('#askIn').onkeydown=e=>e.key=='Enter'&&sendAns();
 

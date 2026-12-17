@@ -11,7 +11,7 @@ import argparse, base64, re, calendar, csv, getpass, json, os, sys, time, urllib
 from datetime import datetime, timedelta, timezone
 
 import captcha
-from dieu_khien import kiem_tra
+from dieu_khien import kiem_tra, tien_do
 from bang_ke import tao_bang_ke
 
 SITE = "https://hoadondientu.gdt.gov.vn"
@@ -353,7 +353,13 @@ class GdtClient:
     def query(self, fam, kind, t1, t2, extra=""):
         """Hóa đơn có ngày lập (giờ VN) trong [t1, t2]. Cổng lọc theo giờ UTC nên tra rộng từ ngày t1-1."""
         a, b = f"{t1:%Y-%m-%d}", f"{t2:%Y-%m-%d}"
-        return [x for x in self._query(fam, kind, t1 - timedelta(days=1), t2, extra) if a <= ngay_vn(x.get("tdlap")) <= b]
+        if (t2 - t1).days >= 9:  # cổng chặn khoảng > 1 tháng: tra đúng kỳ, ngày bù UTC (t1-1) tra riêng
+            ds = self._query(fam, kind, t1, t2, extra)
+            time.sleep(2)
+            ds += self._query(fam, kind, t1 - timedelta(days=1), t1 - timedelta(days=1), extra)
+        else:
+            ds = self._query(fam, kind, t1 - timedelta(days=1), t2, extra)
+        return [x for x in ds if a <= ngay_vn(x.get("tdlap")) <= b]
 
     def _query(self, fam, kind, t1, t2, extra=""):
         search = f"tdlap=ge={t1:%d/%m/%Y}T00:00:00;tdlap=le={t2:%d/%m/%Y}T23:59:59{extra}"
@@ -545,10 +551,15 @@ def run(a, pwd):
     cu_map = {kstr(x): x for x in cu0}
 
     gom, loi_tra, bo_qua = {}, [], 0
+    w_q = 0.3 if not a.khong_xml else 1.0  # tỉ trọng phần tra cứu trên thanh %
+    n_k = sum(len(list(thang(tu, den, m))) for _, _, m, _ in nhom_tra) or 1
+    k_i = 0
     for ten, fam, max_days, extra in nhom_tra:
         dem = 0
         for t1, t2 in thang(tu, den, max_days):
             kiem_tra()
+            tien_do(w_q * k_i / n_k, f"Tra cứu {ten} {t1:%d/%m}-{t2:%d/%m/%Y}")
+            k_i += 1
             ck = f"v2|{a.loai}|{fam}{extra}|{t1:%Y-%m-%d}|{t2:%Y-%m-%d}"
             o = cache.get(ck) or {}
             ks = o.get("keys") if isinstance(o, dict) else None
@@ -565,6 +576,7 @@ def run(a, pwd):
                     print(f"  {ten} ({fam}{extra}) {t1:%d/%m}-{t2:%d/%m}: lỗi {e}")
                     loi_tra.append(f"{ten} {t1:%d/%m}-{t2:%d/%m}")
                     continue
+                time.sleep(2)  # giãn nhịp để cổng không chặn 429
             for it in items:
                 gom.setdefault(key(it), it)
             dem += len(items)
@@ -603,9 +615,11 @@ def run(a, pwd):
         kq["xml_co_san"] = len(ds) - len(can)
         if can:
             print(f"Tải XML: {len(can)} hóa đơn cần tải ({kq['xml_co_san']} đã có)")
-        conc, t0, xong, con_lai = 4, time.time(), 0, []
+        conc, t0, xong, con_lai = 3, time.time(), 0, []
+        tien_do(w_q, f"Tải XML 0/{len(can)}")
         for i in range(0, len(can), 24):
             kiem_tra()
+            tien_do(w_q + (1 - w_q) * 0.9 * xong / max(len(can), 1), f"Tải XML {xong}/{len(can)}")
             lo = can[i:i + 24]
             datas, n429 = c.export_xml_many(lo, conc)
             for it, data in zip(lo, datas):
@@ -621,12 +635,13 @@ def run(a, pwd):
                 conc = max(1, conc - 2)
                 print(f"  cổng báo quá tải ({n429} lần 429) -> giảm còn {conc} luồng, nghỉ 15s")
                 time.sleep(15)
-            elif conc < 6:
+            elif conc < 5:
                 conc += 1
         if con_lai:
             print(f"Thử lại {len(con_lai)} XML chưa tải được (từng cái)...")
         for j, it in enumerate(con_lai, 1):
             kiem_tra()
+            tien_do(w_q + (1 - w_q) * (0.9 + 0.1 * j / len(con_lai)), f"Tải lại XML {j}/{len(con_lai)}")
             data = c.export_xml(it)
             if data:
                 open(os.path.join(xml_dir, ten_f(it)), "wb").write(data)
@@ -636,6 +651,7 @@ def run(a, pwd):
                 print(f"  không tải được XML {ten_f(it)}")
             time.sleep(1)
         bk = os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx")
+        tien_do(0.99, "Lập bảng kê hàng hóa")
         if kq["xml_moi"] or not os.path.exists(bk) or not thieu:
             tao_bang_ke(xml_dir, bk)
         else:

@@ -8,7 +8,7 @@ Không tự làm được bước nào thì hiện cửa sổ Edge và nhờ ng�
   python tai_to_khai.py -u 0101234567-QL --tu 01/01/2026 --den 30/11/2026
 """
 import argparse, getpass, json, os, re, time
-from dieu_khien import kiem_tra
+from dieu_khien import kiem_tra, tien_do
 from datetime import datetime
 
 import captcha
@@ -274,8 +274,10 @@ def run(a, pwd):
             e = min(q_end, t2)
             doan.append((t1.strftime("%d/%m/%Y"), e.strftime("%d/%m/%Y")))
             t1 = e + timedelta(days=1)
-        for tab_etax, (tu, den) in [(t, x) for t in (False, True) for x in doan]:
+        viec = [(t, x) for t in (False, True) for x in doan]
+        for vi, (tab_etax, (tu, den)) in enumerate(viec):
             kiem_tra()
+            tien_do(vi / len(viec), f"Tra cứu tờ khai {'thuế điện tử' if tab_etax else 'DVC'} {tu}-{den}")
             ten = "thuế điện tử" if tab_etax else "DVC"
             print(f"\n>>> Tra cứu hồ sơ đã nộp trên {ten}: {tu} - {den}")
             try:

@@ -11,7 +11,7 @@ import argparse, base64, re, calendar, csv, getpass, json, os, sys, time, urllib
 from datetime import datetime, timedelta, timezone
 
 import captcha
-from dieu_khien import kiem_tra, tien_do
+from dieu_khien import kiem_tra, tien_do, DungTai
 from bang_ke import tao_bang_ke
 
 SITE = "https://hoadondientu.gdt.gov.vn"
@@ -572,8 +572,10 @@ def run(a, pwd):
                     items = c.query(fam, kind, t1, t2, extra)
                     cache[ck] = {"luc": f"{datetime.now():%Y-%m-%d}", "keys": [kstr(x) for x in items]}
                     json.dump(cache, open(cp, "w", encoding="utf-8"), indent=0)
-                except RuntimeError as e:
-                    print(f"  {ten} ({fam}{extra}) {t1:%d/%m}-{t2:%d/%m}: lỗi {e}")
+                except (DungTai, LoiDangNhap):
+                    raise
+                except Exception as e:  # lỗi 1 kỳ không làm hỏng cả lần tải
+                    print(f"  {ten} ({fam}{extra}) {t1:%d/%m}-{t2:%d/%m}: lỗi {type(e).__name__}: {str(e)[:300]}")
                     loi_tra.append(f"{ten} {t1:%d/%m}-{t2:%d/%m}")
                     continue
                 time.sleep(2)  # giãn nhịp để cổng không chặn 429

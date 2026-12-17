@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -248,7 +248,7 @@ def api_job():
     tong = max(JOB.tong, 1)
     pct = 100.0 if not JOB.running and JOB.tong else min(99.9, 100.0 * (JOB.xong + PROG["sub"]) / tong)
     return jsonify(running=JOB.running, log="".join(lines), next=n, question=JOB.question, status=JOB.status,
-                   pct=round(pct, 1), buoc=PROG["text"])
+                   pct=round(pct, 1), buoc=PROG["text"], loi=list(getattr(JOB, "loi", []))[:10])
 
 
 @app.post("/api/job/stop")
@@ -291,6 +291,7 @@ def worker(d):
     accs = [a for a in c["accounts"] if a["mst"] in d["msts"]]
     jobs, tu, den = set(d["jobs"]), d["tu"], d["den"]
     loi, tong_hd = [], []
+    JOB.loi = loi
     from dieu_khien import tien_do
     JOB.tong = len(accs) * (len(jobs & {"mua", "ban"}) + bool(jobs & {"tokhai", "gnt"}))
     JOB.xong = 0
@@ -326,6 +327,9 @@ def worker(d):
                         da = True
                         if kq:
                             tong_hd.append((mst, kq))
+                            if kq.get("loi_tra"):
+                                loi.append(f"{mst} HĐ {loai}: chưa tra được {len(kq['loi_tra'])} kỳ "
+                                           f"({', '.join(kq['loi_tra'][:4])}{'…' if len(kq['loi_tra']) > 4 else ''}) – bấm Bắt đầu tải lại để tải tiếp")
                     except DungTai:
                         raise
                     except Exception as e:

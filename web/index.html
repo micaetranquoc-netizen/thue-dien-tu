@@ -150,7 +150,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <button class="btn" id="btnLog" onclick="togLog()">📜 Hiện nhật ký</button>
       <button class="btn" onclick="copyLog()">📋 Sao chép log</button>
       <button class="btn" onclick="$('#log').textContent=''">Xóa log</button></div>
-    <div class="prog"><div class="bar"><i id="pgI"></i><b id="pgT">0%</b></div><div class="st" id="pgS">Chưa chạy</div></div>
+    <div class="prog"><div class="bar"><i id="pgI"></i><b id="pgT">0%</b></div><div class="st" id="pgS">Chưa chạy</div><div id="pgL" style="color:#c62828;font-size:13px;margin-top:6px;white-space:pre-wrap"></div></div>
     <pre id="log" class="an"></pre>
   </section>
 
@@ -479,6 +479,7 @@ async function poll(){clearTimeout(POLL);const j=await (await api('/api/job?sinc
   $('#jobStatus').textContent=j.status||'';$('#btnRun').disabled=j.running;
   if(j.running||j.pct){const p=j.pct||0;$('#pgI').style.width=p+'%';$('#pgT').textContent=p.toFixed(p<100?1:0)+'%';
     $('#pgS').textContent=j.running?(j.status||'')+(j.buoc?' · '+j.buoc:''):(j.status||'');}
+  $('#pgL').textContent=(j.loi&&j.loi.length)?'❌ Lỗi:\n'+j.loi.map(x=>'• '+x).join('\n')+'\n(Bấm "Hiện nhật ký" để xem chi tiết, "Sao chép log" để gửi hỗ trợ)':'';
   const bs=$('#btnStop');if(!j.running){bs.disabled=true;bs.textContent='⏹ Dừng tải'}else if(j.status!='Đang dừng…')bs.disabled=false;
   if(!j.question&&!j.running)$('#mAsk').classList.remove('on');
   $('#jobbar').style.display=j.running&&CUR!='tai'?'block':'none';$('#jobbar').textContent='⏳ '+(j.pct||0).toFixed(0)+'% · '+j.status+(j.buoc?' · '+j.buoc:'');

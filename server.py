@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.8.3"
+VERSION = "1.8.4"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -342,10 +342,13 @@ def worker(d):
                 import tai_to_khai
                 print("\n>>> Tờ khai + giấy nộp tiền: Tra cứu hồ sơ trên dichvucong.gdt.gov.vn (2 tab: DVC và Thuế điện tử)")
                 try:
-                    tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, an=d.get("an", True),
+                    kt = tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, an=d.get("an", True),
                                               out=os.path.join(goc, "to_khai"),
                                               profile=os.path.join(DATA, "profiles_dvc", mst)),
                                     get_pw("etax", a["etax_user"]))
+                    if kt and kt.get("loi_doan"):
+                        loi.append(f"{mst} tờ khai: chưa tra được {len(kt['loi_doan'])} đoạn ngày "
+                                   f"({', '.join(kt['loi_doan'][:3])}{'…' if len(kt['loi_doan']) > 3 else ''})")
                 except DungTai:
                     raise
                 except Exception as e:
@@ -645,6 +648,15 @@ def _num(s):
         return None
 
 
+def _la_gnt(tk, ten):
+    """Giấy nộp tiền / chứng từ nộp NSNN. Tờ khai, hồ sơ đăng ký… không phải (dù tên TTHC có chữ 'người nộp thuế')."""
+    t = (tk or "").lower()
+    if re.search(r"tờ khai|to khai|\btk\b|đăng ký|dang ky|báo cáo|bao cao|quyết toán|thông báo|\d{2}/(gtgt|tndn|tncn|bvmt|ttđb)|ĐK-", t, re.I):
+        return False
+    g = r"giấy nộp tiền|giay nop tien|\bgnt\b|chứng từ nộp|chung tu nop|nộp tiền vào (nsnn|ngân sách)|c1-0[1-9]|nộp nsnn"
+    return bool(re.search(g, t) or (not t and re.search(g, ten or "")))
+
+
 def ho_so(mst):
     """Danh sách hồ sơ tra cứu trên dichvucong (2 tab DVC / thuế điện tử)."""
     jp = os.path.join(out_dir(), mst, "to_khai", "tokhai", "ds_ho_so.json")
@@ -676,7 +688,7 @@ def ho_so(mst):
                     "trang_thai": col(r, "Trạng thái", "Tình trạng"), "nguon": r.get("_nguon", ""),
                     "ngay_lap": f"{m[3]}-{m[2]}-{m[1]}" if m else ngay, "ngay_nop": ngay,
                     "file": f, "ten_file": os.path.basename(f), "files": r.get("_files") or [],
-                    "la_gnt": bool(re.search(r"nộp tiền|gnt|chứng từ nộp|nộp thuế|nộp nsnn", ten)),
+                    "la_gnt": _la_gnt(tk, ten),
                     "chi_tiet": " | ".join(raw)})
     return out
 

@@ -143,9 +143,46 @@ class Dvc:
             raise RuntimeError("Chưa đăng nhập được dichvucong.gdt.gov.vn")
 
     # ---------------- tra cứu hồ sơ ----------------
+    def _hien(self, loc):
+        """Phần tử đang hiển thị đầu tiên (2 tab có form giống nhau, form của tab ẩn vẫn nằm trong trang)."""
+        for e in loc.all():
+            try:
+                if e.is_visible():
+                    return e
+            except Exception:
+                pass
+        return None
+
     def _o_theo_nhan(self, nhan):
-        """Ô nhập nằm ngay sau nhãn có chữ `nhan` (vd 'Từ ngày')."""
-        return self.page.locator(f"xpath=//label[contains(normalize-space(.),'{nhan}')]/following::input[1]").first
+        """Ô nhập (đang hiển thị) nằm sau nhãn có chữ `nhan` (vd 'Từ ngày')."""
+        p = self.page
+        for xp in (f"//label[contains(normalize-space(.),'{nhan}')]/following::input[1]",
+                   f"//*[self::label or self::span or self::div or self::td][contains(normalize-space(text()),'{nhan}')]/following::input[1]"):
+            e = self._hien(p.locator("xpath=" + xp))
+            if e:
+                return e
+        if nhan in ("Từ ngày", "Đến ngày"):  # nhãn khác -> lấy ô ngày đang hiện theo thứ tự
+            ds = [e for e in p.locator("input[placeholder*='dd' i], input[placeholder*='/'], input.datepicker, "
+                                       "input[class*='date' i], input[type=date]").all() if e.is_visible()]
+            if len(ds) >= 2:
+                return ds[0] if nhan == "Từ ngày" else ds[1]
+        return p.locator(f"xpath=//label[contains(normalize-space(.),'{nhan}')]/following::input[1]").first
+
+    def in_form(self):
+        """Ghi ra log các nhãn/ô nhập đang hiện (để chẩn đoán khi trang đổi giao diện)."""
+        try:
+            info = self.page.evaluate("""() => [...document.querySelectorAll('label,input,button,img')]
+                .filter(e => e.offsetParent !== null).slice(0, 40)
+                .map(e => e.tagName + ':' + (e.innerText || e.placeholder || e.name || e.id || e.src || '').trim().slice(0, 40))""")
+            print("   form đang hiện:", " | ".join(info)[:900])
+        except Exception:
+            pass
+
+    def toi_trang(self, trang):
+        for k in range(2, trang + 1):
+            if not self.trang_sau(k):
+                return False
+        return True
 
     def tim_kiem(self, tu, den, tab_etax=False):
         """Tra cứu 1 khoảng ngày. Trang giới hạn khoảng ngày -> raise QuaDai để chia nhỏ."""
@@ -153,8 +190,10 @@ class Dvc:
         p.goto(BASE + "tchs", wait_until="domcontentloaded", timeout=60000)
         p.wait_for_timeout(1500)
         if tab_etax:
-            p.get_by_text("Tra cứu hồ sơ đã nộp trên thuế điện tử").first.click()
-            p.wait_for_timeout(1500)
+            nut = self._hien(p.get_by_text("Tra cứu hồ sơ đã nộp trên thuế điện tử")) or \
+                p.get_by_text(re.compile("đã nộp trên thuế điện tử", re.I)).first
+            nut.click(timeout=15000)
+            p.wait_for_timeout(2500)
         for i in range(5):
             for nhan, v in (("Từ ngày", tu), ("Đến ngày", den)):
                 o = self._o_theo_nhan(nhan)
@@ -163,10 +202,13 @@ class Dvc:
                 o.type(v, delay=20)
                 o.press("Escape")
             o = self._o_theo_nhan("Mã xác nhận")
-            img = p.locator("xpath=//label[contains(normalize-space(.),'Mã xác nhận')]/following::img[1]").first
+            img = self._hien(p.locator("xpath=//label[contains(normalize-space(.),'Mã xác nhận')]/following::img[1]")) or \
+                self._hien(p.locator("img[src*='captcha' i], img[id*='capt' i], img[src^='data:image']")) or \
+                p.locator("xpath=//label[contains(normalize-space(.),'Mã xác nhận')]/following::img[1]").first
             code = self.ocr_img(img).lower()
             o.fill(code)
-            p.get_by_role("button", name=re.compile("Tìm kiếm")).first.click()
+            (self._hien(p.get_by_role("button", name=re.compile("Tìm kiếm"))) or
+             p.get_by_role("button", name=re.compile("Tìm kiếm")).first).click()
             p.wait_for_timeout(3500)
             txt = p.inner_text("body")
             m = re.search(r"Tổng số bản ghi:?\s*(\d+)", txt)
@@ -188,7 +230,7 @@ class Dvc:
                 raise QuaDai(" | ".join(tb)[:150])
             print(f"   tìm kiếm lần {i + 1} chưa có kết quả (captcha {code}){' – trang báo: ' + ' | '.join(tb)[:200] if tb else ''}")
         self.nho_nguoi_dung("Không tự tra cứu được. Hãy nhập ngày + mã xác nhận và bấm Tìm kiếm trên Edge.")
-        return bool(self.doc_bang())
+        return True if self.doc_bang() else None  # None = không tra được (khác 0 hồ sơ)
 
     def doc_bang(self):
         """Đọc bảng kết quả hiện tại: list dict theo tiêu đề cột."""
@@ -281,6 +323,7 @@ def run(a, pwd):
             doan.append((t1.strftime("%d/%m/%Y"), e.strftime("%d/%m/%Y")))
             t1 = e + timedelta(days=1)
         viec = [(t, x) for t in (False, True) for x in doan]
+        loi_doan = []
         vi = -1
         while vi + 1 < len(viec):
             vi += 1
@@ -304,6 +347,12 @@ def run(a, pwd):
                 continue
             except Exception as e:
                 print(f"   lỗi tra cứu {ten}: {str(e).splitlines()[0]}")
+                d.in_form()
+                loi_doan.append(f"{ten} {tu}-{den}")
+                continue
+            if co is None:
+                print("   ⚠ không tra được đoạn này (captcha/trang lỗi)")
+                loi_doan.append(f"{ten} {tu}-{den}")
                 continue
             if not co:
                 print("   0 hồ sơ")
@@ -323,8 +372,14 @@ def run(a, pwd):
                         r["_files"] = d.tai_file_dong(r["_row"], out, re.sub(r"[^\w.-]", "_", ma))
                         print(f"     file: {[os.path.basename(x) for x in r['_files']] or 'không có'}")
                         if not d.page.locator("tr[data-hdrow]").count() and len(d.doc_bang()) < len(rows):
-                            print("   (trang kết quả bị đóng khi mở chi tiết – bỏ qua tải file các hồ sơ còn lại)")
-                            tai_file = False
+                            print("   (trang kết quả bị đóng khi mở chi tiết – tra cứu lại để tải tiếp)")
+                            try:
+                                ok = d.tim_kiem(tu, den, tab_etax) and d.toi_trang(trang) and d.doc_bang()
+                            except QuaDai:
+                                ok = False
+                            if not ok:
+                                print("   không mở lại được trang kết quả – bỏ qua tải file các hồ sơ còn lại")
+                                tai_file = False
                 tat_ca += rows
                 print(f"   trang {trang}: {len(rows)} hồ sơ")
                 trang += 1
@@ -338,6 +393,9 @@ def run(a, pwd):
         json.dump(list(gop.values()), open(jp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         n_file = sum(len(r["_files"]) for r in tat_ca)
         print(f"\nTổng {len(tat_ca)} hồ sơ, tải {n_file} file -> {out}")
+        if loi_doan:
+            print(f"⚠ Chưa tra được {len(loi_doan)} đoạn: {', '.join(loi_doan)} – chạy lại để tải đủ")
+        return {"ho_so": len(tat_ca), "file": n_file, "loi_doan": loi_doan}
     finally:
         d.close()
 

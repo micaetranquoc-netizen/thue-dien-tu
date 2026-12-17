@@ -9,6 +9,10 @@ Không tự làm được bước nào thì hiện cửa sổ Edge và nhờ ng�
 """
 import argparse, getpass, json, os, re, time
 from dieu_khien import kiem_tra, tien_do
+
+
+class QuaDai(Exception):
+    """Trang báo khoảng ngày tra cứu quá dài (vd không quá 30 ngày)."""
 from datetime import datetime
 
 import captcha
@@ -144,6 +148,7 @@ class Dvc:
         return self.page.locator(f"xpath=//label[contains(normalize-space(.),'{nhan}')]/following::input[1]").first
 
     def tim_kiem(self, tu, den, tab_etax=False):
+        """Tra cứu 1 khoảng ngày. Trang giới hạn khoảng ngày -> raise QuaDai để chia nhỏ."""
         p = self.page
         p.goto(BASE + "tchs", wait_until="domcontentloaded", timeout=60000)
         p.wait_for_timeout(1500)
@@ -179,6 +184,8 @@ class Dvc:
                     tb += [t.strip() for t in p.locator(sel).all_inner_texts() if t.strip()]
                 except Exception:
                     pass
+            if re.search(r"không được quá|vượt quá|quá \d+ ngày", " ".join(tb), re.I):
+                raise QuaDai(" | ".join(tb)[:150])
             print(f"   tìm kiếm lần {i + 1} chưa có kết quả (captcha {code}){' – trang báo: ' + ' | '.join(tb)[:200] if tb else ''}")
         self.nho_nguoi_dung("Không tự tra cứu được. Hãy nhập ngày + mã xác nhận và bấm Tìm kiếm trên Edge.")
         return bool(self.doc_bang())
@@ -268,20 +275,33 @@ def run(a, pwd):
         tat_ca = []
         from datetime import datetime, timedelta
         t1, t2 = (datetime.strptime(x, "%d/%m/%Y") for x in (a.tu, a.den))
-        doan = []  # chia theo quý (cổng có thể giới hạn khoảng ngày tra cứu)
+        doan = []  # trang chỉ cho tra tối đa 30 ngày -> chia thành các đoạn 30 ngày liên tiếp
         while t1 <= t2:
-            q_end = datetime(t1.year + (t1.month > 9), (((t1.month - 1) // 3 + 1) * 3) % 12 + 1, 1) - timedelta(days=1)
-            e = min(q_end, t2)
+            e = min(t2, t1 + timedelta(days=29))
             doan.append((t1.strftime("%d/%m/%Y"), e.strftime("%d/%m/%Y")))
             t1 = e + timedelta(days=1)
         viec = [(t, x) for t in (False, True) for x in doan]
-        for vi, (tab_etax, (tu, den)) in enumerate(viec):
+        vi = -1
+        while vi + 1 < len(viec):
+            vi += 1
+            tab_etax, (tu, den) = viec[vi]
             kiem_tra()
             tien_do(vi / len(viec), f"Tra cứu tờ khai {'thuế điện tử' if tab_etax else 'DVC'} {tu}-{den}")
             ten = "thuế điện tử" if tab_etax else "DVC"
             print(f"\n>>> Tra cứu hồ sơ đã nộp trên {ten}: {tu} - {den}")
             try:
                 co = d.tim_kiem(tu, den, tab_etax)
+            except QuaDai as e:  # chia đôi khoảng ngày rồi tra lại
+                a1, a2 = (datetime.strptime(x, "%d/%m/%Y") for x in (tu, den))
+                if a1 >= a2:
+                    print(f"   trang báo: {e}")
+                    continue
+                g = a1 + (a2 - a1) / 2
+                g = datetime(g.year, g.month, g.day)
+                viec[vi + 1:vi + 1] = [(tab_etax, (tu, g.strftime("%d/%m/%Y"))),
+                                       (tab_etax, ((g + timedelta(days=1)).strftime("%d/%m/%Y"), den))]
+                print(f"   trang báo: {e} -> chia nhỏ khoảng ngày")
+                continue
             except Exception as e:
                 print(f"   lỗi tra cứu {ten}: {str(e).splitlines()[0]}")
                 continue

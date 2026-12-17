@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -76,7 +76,16 @@ def out_dir():
 
 @app.get("/")
 def index():
-    return send_file(os.path.join(HOME, "web", "index.html"))
+    r = send_file(os.path.join(HOME, "web", "index.html"), max_age=0, conditional=False, etag=False, last_modified=None)
+    r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return r
+
+
+@app.after_request
+def _khong_luu_dem(r):  # cửa sổ ứng dụng (WebView2) không được giữ giao diện cũ sau khi cập nhật
+    r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    r.headers["Pragma"] = "no-cache"
+    return r
 
 
 @app.get("/api/config")
@@ -982,7 +991,7 @@ def dvc_check():
 def main():
     threading.Thread(target=lambda: app.run(port=PORT, threaded=True), daemon=True).start()
     time.sleep(1)
-    url = f"http://127.0.0.1:{PORT}/"
+    url = f"http://127.0.0.1:{PORT}/?v={VERSION}"
     try:
         import webview
         webview.create_window(f"HDMAX {VERSION}", url, width=1400, height=860, maximized=True)

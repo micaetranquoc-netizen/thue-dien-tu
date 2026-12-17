@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.8.4"
+VERSION = "1.8.5"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -831,6 +831,17 @@ def api_export():
                 u = v["url"]
                 cell.hyperlink = u if re.match(r"https?://", u) else "file:///" + u.replace("\\", "/")
                 cell.font = _F(color="0563C1", underline="single")
+    tong = [i for i, c in enumerate(d["cols"], 1) if c[0] in (d.get("sums") or [])]
+    if tong and d["rows"]:  # dòng TỔNG CỘNG cuối bảng (công thức SUM)
+        n = ws.max_row
+        ws.append([])
+        ws.cell(row=n + 1, column=1, value=f"TỔNG CỘNG ({len(d['rows'])} dòng)")
+        for i in tong:
+            L = get_column_letter(i)
+            ws.cell(row=n + 1, column=i, value=f"=SUBTOTAL(9,{L}2:{L}{n})")
+        for cell in ws[n + 1]:
+            cell.font = Font(bold=True, color="0D3C84")
+            cell.fill = PatternFill("solid", fgColor="EEF4FF")
     for i, c in enumerate(d["cols"], 1):
         ws.column_dimensions[get_column_letter(i)].width = max(10, min(50, len(c[1]) + 6))
         if any(isinstance(r.get(c[0]), (int, float)) for r in d["rows"]):
@@ -838,7 +849,7 @@ def api_export():
                 for x in cell:
                     x.number_format = "#,##0"
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = ws.dimensions
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(d['cols']))}{len(d['rows']) + 1}"
     if d.get("save", True):  # cửa sổ app không tải file kiểu trình duyệt -> ghi thẳng ra thư mục rồi mở
         thu_muc = os.path.join(out_dir(), "Xuat_Excel")
         os.makedirs(thu_muc, exist_ok=True)

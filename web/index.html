@@ -367,8 +367,8 @@ let DCACHE={};const xoaCache=()=>{DCACHE={}};  // dữ liệu đã tải: đổi
 async function fetchAll(kind,q=''){const ds=await Promise.all(SEL.map(async m=>{const u=`/api/data/${kind}?mst=${m}${q}`;
     if(!DCACHE[u])DCACHE[u]=(await api(u)).json().catch(e=>{delete DCACHE[u];throw e});
     const r=await DCACHE[u];return r.map(x=>({...x,mst:m,cty:tenOf(m)}))}));return [].concat(...ds)}
-const inRange=d=>{if(!$('#locNgay').checked||!d)return true;const s=d.length>10&&d[2]=='/'?d:d.slice(0,10);
-  const v=s.includes('/')?s.split('/').reverse().join('-'):s;return v>=$('#tu').value&&v<=$('#den').value};
+const inRange=d=>{if(!$('#locNgay').checked||!d)return true;const m=/(\d{2})\/(\d{2})\/(\d{4})/.exec(d),
+  v=m?`${m[3]}-${m[2]}-${m[1]}`:String(d).slice(0,10);return v>=$('#tu').value&&v<=$('#den').value};
 const multi=()=>SEL.length>1;
 
 /* ---------- từng tab ---------- */
@@ -462,7 +462,7 @@ function ctExcel(){const num=x=>{x=x.replace(/^\[[^\]]+\]\s*/,'').trim();const n
   const rows=[...$('#ctTbl').rows].slice(1).map(r=>{const c=[...r.cells].map(x=>x.innerText.trim());return c.length<4?{a:'',b:c[1]||'',c:'',d:''}:{a:c[0],b:c[1],c:num(c[2]),d:num(c[3])}});
   const i=(CTDATA&&CTDATA.info)||{};xuatExcel(`To_khai_${(i.mau||'').replace(/\//g,'-')}_${(i.ky||'').replace(/\//g,'-')}`,
     [['a','Mã CT'],['b','Chỉ tiêu'],['c','Giá trị HHDV'],['d','Thuế GTGT']],rows)}
-async function loadGnt(){const rows=await fetchAll('gnt');rows.sort((a,b)=>(vnIso(b.ngay_nop)||'').localeCompare(vnIso(a.ngay_nop)||''));
+async function loadGnt(){const rows=(await fetchAll('gnt')).filter(r=>inRange(r.ngay_nop||r.ngay_lap));rows.sort((a,b)=>(vnIso(b.ngay_nop)||'').localeCompare(vnIso(a.ngay_nop)||''));
   grid('gGnt',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'kenh',t:'Kênh',opts:1},{k:'so_ct',t:'Số GNT'},{k:'ngay_lap',t:'Ngày lập'},{k:'ngay_nop',t:'Ngày nộp thuế'},
     {k:'noi_dung',t:'Nội dung nộp',w:260},{k:'tieu_muc',t:'Tiểu mục'},{k:'ky_thue',t:'Kỳ thuế'},{k:'so_tien',t:'Số tiền',sum:1},{k:'loai_tien',t:'Loại tiền',opts:1},
     {k:'trang_thai',t:'Trạng thái',opts:1},{k:'hinh_thuc',t:'Hình thức nộp',opts:1},{k:'ngan_hang',t:'Ngân hàng'},

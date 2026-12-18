@@ -117,14 +117,10 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
     <div class="row">
       <label class="f">Từ ngày<input type="date" id="tu"></label>
       <label class="f">Đến ngày<input type="date" id="den"></label>
-      <label class="f">Kỳ<select id="ky"><option value="">—</option><option value="t1">Tháng 1</option><option value="t2">Tháng 2</option><option value="t3">Tháng 3</option><option value="t4">Tháng 4</option><option value="t5">Tháng 5</option><option value="t6">Tháng 6</option><option value="t7">Tháng 7</option><option value="t8">Tháng 8</option><option value="t9">Tháng 9</option><option value="t10">Tháng 10</option><option value="t11">Tháng 11</option><option value="t12">Tháng 12</option><option value="q1">Quý 1</option><option value="q2">Quý 2</option><option value="q3">Quý 3</option><option value="q4">Quý 4</option><option value="n">Cả năm</option></select></label>
+      <label class="f">Kỳ<select id="ky"><option value="">—</option><option value="t1">Tháng 1</option><option value="t2">Tháng 2</option><option value="t3">Tháng 3</option><option value="t4">Tháng 4</option><option value="t5">Tháng 5</option><option value="t6">Tháng 6</option><option value="t7">Tháng 7</option><option value="t8">Tháng 8</option><option value="t9">Tháng 9</option><option value="t10">Tháng 10</option><option value="t11">Tháng 11</option><option value="t12">Tháng 12</option></select></label>
       <label class="f">Năm<input type="number" id="nam" style="width:80px"></label>
       <button class="btn pill" data-q="thang">Tháng này</button>
       <button class="btn pill" data-q="thangtruoc">Tháng trước</button>
-      <button class="btn pill" data-q="quy">Quý này</button>
-      <button class="btn pill" data-q="quytruoc">Quý trước</button>
-      <button class="btn pill" data-q="nam">Năm nay</button>
-      <button class="btn pill" data-q="namtruoc">Năm trước</button>
       <button class="btn pill" data-q="tatca">Tất cả</button>
       <label style="display:flex;gap:6px;align-items:center;margin-left:8px"><input type="checkbox" id="locNgay" checked> Lọc bảng theo ngày</label>
     </div>
@@ -260,7 +256,12 @@ function quick(k){const n=new Date(),y=n.getFullYear(),m=n.getMonth(),q=Math.flo
   $('#locNgay').checked=true;$('#ky').value='';$('#nam').value=a.getFullYear();
   $('#tu').value=iso(a);$('#den').value=iso(b);reloadCur()}
 $$('[data-q]').forEach(b=>b.onclick=()=>quick(b.dataset.q));
-$('#locNgay').onchange=reloadCur; $('#tu').onchange=$('#den').onchange=()=>$('#locNgay').checked&&reloadCur();
+/* chỉ cho chọn trong 1 tháng (cổng thuế chặn khoảng dài) */
+function gioiHan(sua){const t=$('#tu').value,d=$('#den').value;if(!t||!d)return;
+  if(d<t||d.slice(0,7)!=t.slice(0,7)){const a=new Date(sua=='den'?d:t),e=new Date(a.getFullYear(),a.getMonth()+1,0);
+    if(sua=='den'){$('#tu').value=iso(new Date(a.getFullYear(),a.getMonth(),1))}else{$('#den').value=iso(e)}
+    toast&&toast('Chỉ tải được từng tháng: đã chỉnh về trong 1 tháng')}}
+$('#locNgay').onchange=reloadCur; $('#tu').onchange=()=>{gioiHan('tu');$('#locNgay').checked&&reloadCur()};$('#den').onchange=()=>{gioiHan('den');$('#locNgay').checked&&reloadCur()};
 quick('thang');
 function kyChange(){const k=$('#ky').value,y=+$('#nam').value||new Date().getFullYear();if(!k)return;let a,b;
   if(k[0]=='t'){const m=+k.slice(1)-1;a=new Date(y,m,1);b=new Date(y,m+1,0)}
@@ -471,6 +472,7 @@ const vnIso=s=>{const m=/(\d{2})\/(\d{2})\/(\d{4})/.exec(s||'');return m?m[3]+m[
 /* ---------- job ---------- */
 let NEXT=0,POLL=null;
 async function startJob(jobs){if(!SEL.length)return alert('Chọn ít nhất 1 MST');if(!jobs.length)return alert('Chọn loại dữ liệu cần tải');
+  if($('#tu').value.slice(0,7)!=$('#den').value.slice(0,7)){alert('Chỉ tải được từng tháng một. Chọn Từ ngày – Đến ngày trong cùng 1 tháng.');return}
   const r=await api('/api/job',{method:'POST',body:{msts:SEL,jobs,tu:vn($('#tu').value),den:vn($('#den').value),xml:$('#optXml').checked,an:$('#optAn').checked,hien:$('#optHien').checked,thieu:$('#optThieu').checked}});
   if(r.status==409)return alert('Đang có tiến trình chạy');$('#log').textContent='';NEXT=0;poll()}
 function copyLog(){const t=$('#log').textContent;if(!t)return alert('Log trống');

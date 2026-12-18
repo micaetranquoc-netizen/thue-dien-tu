@@ -261,85 +261,87 @@ class Dvc:
 
     HDR_GNT = r"STT.*Số tiền|Số tiền.*STT|Số giấy nộp tiền.*Trạng thái"
 
+    def _dien_ngay(self, o, v):
+        try:
+            o.click(timeout=5000)
+            o.fill(v)
+            o.dispatch_event("change")
+            o.press("Tab")
+        except Exception:
+            pass
+        if (o.input_value() or "").strip() != v:  # ô chỉ đọc / lịch chặn gõ -> gán thẳng
+            o.evaluate("(e, v) => { e.removeAttribute('readonly'); e.value = v;"
+                       " e.dispatchEvent(new Event('input', {bubbles: true}));"
+                       " e.dispatchEvent(new Event('change', {bubbles: true})); e.blur && e.blur(); }", v)
+
     def tim_gnt(self, tu, den):
-        """Điền khoảng ngày (+ captcha nếu có) rồi tra cứu. True: có bảng, False: 0 kết quả, None: không tra được."""
-        for i in range(4):
+        """Điền khoảng ngày rồi tra cứu. True: có bảng, False: 0 kết quả, None: không tra được.
+        Form eTax có 3 cặp ngày (lập GNT / gửi GNT / nộp thuế): thử lần lượt cặp Ngày lập GNT,
+        cặp Ngày nộp thuế, rồi cả 3 cặp, tới khi trang không còn báo thiếu ngày."""
+        cach = getattr(self, "cach_gnt", None)
+        ds_cach = [("Ngày lập GNT", (0,)), ("Ngày nộp thuế", (2,)), ("cả 3 cặp ngày", (0, 1, 2))]
+        if cach:  # cách đã chạy được lần trước -> dùng luôn
+            ds_cach = [c for c in ds_cach if c[0] == cach] + [c for c in ds_cach if c[0] != cach]
+        for i in range(3):
             if i:
                 self.dong_khung()
                 self.mo_tra_cuu_gnt()
             p = self.page
-            o1, o2 = None, None
-            # form eTax có 3 cặp ngày (lập GNT / gửi GNT / nộp thuế): lấy đúng cặp "Ngày nộp thuế",
-            # ô "Đến ngày" là ô ngày ngay sau ô "từ ngày" của cùng cặp
-            date_xp = "following::input[contains(@placeholder,'/') or contains(@placeholder,'dd') or contains(@class,'date')][1]"
-            for a in ("Ngày nộp thuế từ ngày", "Ngày nộp thuế", "Ngày nộp từ", "Từ ngày", "từ ngày"):
-                o1 = self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/{date_xp}"))
-                if o1:
-                    o2 = self._hien(o1.locator("xpath=" + date_xp))
-                    break
-            if not (o1 and o2):
-                ds = [e for e in p.locator("input[placeholder*='dd' i], input[placeholder*='/'], input.datepicker, "
-                                           "input[class*='date' i], input[type=date]").all() if e.is_visible()]
-                if len(ds) >= 2:
-                    o1, o2 = (ds[4], ds[5]) if len(ds) >= 6 else (ds[0], ds[1])
-            if not (o1 and o2):
+            ds = [e for e in p.locator("input[placeholder*='dd' i], input[placeholder*='/'], input.datepicker, "
+                                       "input[class*='date' i], input[type=date]").all() if e.is_visible()]
+            if len(ds) < 2:
                 self.in_form()
                 return None
-            for o, v in ((o1, tu), (o2, den)):
-                try:
-                    o.click(timeout=5000)
-                    o.fill("")
-                    o.type(v, delay=20)
-                    o.press("Escape")
-                except Exception:
-                    pass
-                if (o.input_value() or "").strip() != v:  # ô chỉ đọc / lịch chặn gõ -> gán thẳng
-                    o.evaluate("(e, v) => { e.removeAttribute('readonly'); e.value = v;"
-                               " e.dispatchEvent(new Event('input', {bubbles: true}));"
-                               " e.dispatchEvent(new Event('change', {bubbles: true})); }", v)
-            try:
-                p.locator("body").click(position={"x": 5, "y": 5}, timeout=3000)  # đóng lịch chọn ngày
-            except Exception:
-                pass
-            cap = None
-            for a in ("Mã xác nhận", "Mã kiểm tra", "Mã captcha", "Captcha"):
-                cap = cap or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
-            if cap:
-                img = self._hien(p.locator("img[src*='captcha' i], img[id*='capt' i], img[src^='data:image']")) or \
-                    self._hien(p.locator("xpath=//*[contains(normalize-space(text()),'Mã')]/following::img[1]"))
-                if img:
-                    cap.fill(self.ocr_img(img).lower())
+            cap_ngay = [(ds[j], ds[j + 1]) for j in range(0, len(ds) - 1, 2)]
             nut = self._hien(p.get_by_role("button", name=re.compile(r"Tra cứu|Tìm kiếm", re.I))) or \
                 self._hien(p.locator("input[type=submit], input[type=button][value*='Tra' i], a.btn:has-text('Tra cứu')"))
             if not nut:
                 self.in_form()
                 return None
-            self.hop_thoai.clear()
-            nut.click()
-            p.wait_for_timeout(4500)
-            if self.hop_thoai:
-                print("   trang báo:", " | ".join(self.hop_thoai)[:200])
-                if re.search(r"không được quá|vượt quá|quá \d+ ngày|tối đa", " ".join(self.hop_thoai), re.I):
-                    raise QuaDai(" | ".join(self.hop_thoai)[:150])
-            txt = p.inner_text("body")
-            m = re.search(r"Có\s*(\d+)\s*bản ghi", txt, re.I)
-            if m:
-                print(f"   Trang báo: có {m[1]} bản ghi")
-            if (m and m[1] == "0") or (re.search(r"không có dữ liệu|không tìm thấy|tổng số bản ghi:?\s*0\b", txt, re.I)
-                                      and not self.doc_bang(self.HDR_GNT)):
-                return False
-            if self.doc_bang(self.HDR_GNT):
-                return True
-            tb = []
-            for sel in (".lobibox-notify-msg", ".swal2-html-container", ".alert:visible", ".text-danger:visible",
-                        ".error:visible", ".toast-message", ".modal-body:visible"):
+            for ten, chon in ds_cach:
+                for o in ds:
+                    try:
+                        o.evaluate("e => { e.value = ''; }")
+                    except Exception:
+                        pass
+                for j in chon:
+                    if j < len(cap_ngay):
+                        self._dien_ngay(cap_ngay[j][0], tu)
+                        self._dien_ngay(cap_ngay[j][1], den)
                 try:
-                    tb += [t.strip() for t in p.locator(sel).all_inner_texts() if t.strip()]
+                    p.locator("body").click(position={"x": 5, "y": 5}, timeout=3000)  # đóng lịch chọn ngày
                 except Exception:
                     pass
-            if re.search(r"không được quá|vượt quá|quá \d+ ngày", " ".join(tb), re.I):
-                raise QuaDai(" | ".join(tb)[:150])
-            print(f"   tra GNT lần {i + 1} chưa có kết quả{' – trang báo: ' + ' | '.join(tb)[:200] if tb else ''}")
+                try:
+                    gt = [o.input_value() for o in ds]
+                except Exception:
+                    gt = []
+                print(f"   điền {ten}: {gt}")
+                self.hop_thoai.clear()
+                try:
+                    nut.click(timeout=8000)
+                except Exception as e:
+                    print("   không bấm được Tra cứu:", str(e).splitlines()[0][:120])
+                    break
+                p.wait_for_timeout(4500)
+                bao = " | ".join(self.hop_thoai)
+                if bao:
+                    print("   trang báo:", bao[:200])
+                    if re.search(r"không được quá|vượt quá|quá \d+ ngày|tối đa", bao, re.I):
+                        raise QuaDai(bao[:150])
+                    if re.search(r"bắt buộc|phải nhập|chưa nhập|không hợp lệ|sai định dạng", bao, re.I):
+                        continue  # thử cách điền ngày khác
+                txt = p.inner_text("body")
+                m = re.search(r"Có\s*(\d+)\s*bản ghi", txt, re.I)
+                if m:
+                    print(f"   Trang báo: có {m[1]} bản ghi")
+                if self.doc_bang(self.HDR_GNT):
+                    self.cach_gnt = ten
+                    return True
+                if (m and m[1] == "0") or re.search(r"không có dữ liệu|không tìm thấy|không có bản ghi", txt, re.I):
+                    self.cach_gnt = ten
+                    return False
+            print(f"   tra GNT lần {i + 1} chưa được")
         self.in_form()
         return None
 

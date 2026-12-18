@@ -514,7 +514,8 @@ def tai_gnt(d, doan, out, loi_doan):
     t2 = datetime.strptime(doan[-1][1], "%d/%m/%Y")
     nam = []
     while t1 <= t2:
-        e = min(t2, datetime(t1.year, 12, 31))
+        cuoi = datetime(t1.year + (t1.month == 12), t1.month % 12 + 1, 1) - timedelta(days=1)
+        e = min(t2, cuoi)  # tra từng tháng một
         nam.append((t1.strftime("%d/%m/%Y"), e.strftime("%d/%m/%Y")))
         t1 = e + timedelta(days=1)
     viec, tat_ca, vi, cot = nam, [], -1, False

@@ -196,6 +196,86 @@ class Dvc:
         except Exception as e:
             print("   không dò được menu:", str(e)[:150])
 
+    # ---------- Giấy nộp tiền: Dịch vụ khác > Nộp thuế > Tra cứu GNT ----------
+    def mo_tra_cuu_gnt(self):
+        p = self.page
+        p.goto(BASE + "dich-vu-khac", wait_until="domcontentloaded", timeout=60000)
+        p.wait_for_timeout(2500)
+        tab = self._hien(p.get_by_text("Nộp thuế", exact=True))
+        if tab:
+            tab.click()
+            p.wait_for_timeout(1200)
+        nut = self._hien(p.get_by_text("Tra cứu GNT", exact=True)) or self._hien(p.get_by_text(re.compile("Tra cứu GNT", re.I)))
+        if not nut:
+            raise RuntimeError("không thấy mục 'Tra cứu GNT' (Dịch vụ khác > Nộp thuế)")
+        so_trang = len(self.ctx.pages)
+        nut.click()
+        p.wait_for_timeout(4000)
+        if len(self.ctx.pages) > so_trang:  # mở ở tab mới
+            self.page = self.ctx.pages[-1]
+            self.page.wait_for_load_state("domcontentloaded")
+            self.page.wait_for_timeout(2500)
+        print("   Trang Tra cứu GNT:", self.page.url)
+
+    def tim_gnt(self, tu, den):
+        """Điền khoảng ngày (+ captcha nếu có) rồi tra cứu. True: có bảng, False: 0 kết quả, None: không tra được."""
+        p = self.page
+        url = p.url
+        for i in range(4):
+            if i:
+                p.goto(url, wait_until="domcontentloaded", timeout=60000)
+                p.wait_for_timeout(2000)
+            o1, o2 = None, None
+            for a in ("Từ ngày", "Ngày nộp từ", "Ngày lập từ", "Từ"):
+                o1 = o1 or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
+            for a in ("Đến ngày", "đến ngày", "Đến"):
+                o2 = o2 or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
+            if not (o1 and o2) or o1 == o2:
+                ds = [e for e in p.locator("input[placeholder*='dd' i], input[placeholder*='/'], input.datepicker, "
+                                           "input[class*='date' i], input[type=date]").all() if e.is_visible()]
+                if len(ds) >= 2:
+                    o1, o2 = ds[0], ds[1]
+            if not (o1 and o2):
+                self.in_form()
+                return None
+            for o, v in ((o1, tu), (o2, den)):
+                o.click()
+                o.fill("")
+                o.type(v, delay=20)
+                o.press("Escape")
+            cap = None
+            for a in ("Mã xác nhận", "Mã kiểm tra", "Mã captcha", "Captcha"):
+                cap = cap or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
+            if cap:
+                img = self._hien(p.locator("img[src*='captcha' i], img[id*='capt' i], img[src^='data:image']")) or \
+                    self._hien(p.locator("xpath=//*[contains(normalize-space(text()),'Mã')]/following::img[1]"))
+                if img:
+                    cap.fill(self.ocr_img(img).lower())
+            nut = self._hien(p.get_by_role("button", name=re.compile(r"Tra cứu|Tìm kiếm", re.I))) or \
+                self._hien(p.locator("input[type=submit], input[type=button][value*='Tra' i], a.btn:has-text('Tra cứu')"))
+            if not nut:
+                self.in_form()
+                return None
+            nut.click()
+            p.wait_for_timeout(4000)
+            txt = p.inner_text("body")
+            if re.search(r"không có dữ liệu|không tìm thấy|tổng số bản ghi:?\s*0\b|0 bản ghi", txt, re.I) and not self.doc_bang():
+                return False
+            if self.doc_bang():
+                return True
+            tb = []
+            for sel in (".lobibox-notify-msg", ".swal2-html-container", ".alert:visible", ".text-danger:visible",
+                        ".error:visible", ".toast-message", ".modal-body:visible"):
+                try:
+                    tb += [t.strip() for t in p.locator(sel).all_inner_texts() if t.strip()]
+                except Exception:
+                    pass
+            if re.search(r"không được quá|vượt quá|quá \d+ ngày", " ".join(tb), re.I):
+                raise QuaDai(" | ".join(tb)[:150])
+            print(f"   tra GNT lần {i + 1} chưa có kết quả{' – trang báo: ' + ' | '.join(tb)[:200] if tb else ''}")
+        self.in_form()
+        return None
+
     def toi_trang(self, trang):
         for k in range(2, trang + 1):
             if not self.trang_sau(k):
@@ -256,7 +336,7 @@ class Dvc:
             const txt = e => (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
             const ts = [...document.querySelectorAll('table')].filter(x => x.offsetParent !== null && x.querySelector('tr td'));
             if (!ts.length) return [];
-            const t = ts.find(x => /mã hồ sơ|tờ khai|tên tthc/i.test(txt(x))) || ts.sort((a, b) => b.rows.length - a.rows.length)[0];
+            const t = ts.find(x => /mã hồ sơ|tờ khai|tên tthc|số chứng từ|số gnt|giấy nộp|số tham chiếu|mã tham chiếu/i.test(txt(x))) || ts.sort((a, b) => b.rows.length - a.rows.length)[0];
             const trs = [...t.querySelectorAll('tr')];
             let hs = [], start = 0;
             const hrows = trs.filter(r => r.querySelector('th'));
@@ -324,6 +404,82 @@ class Dvc:
         return saved
 
 
+def tai_gnt(d, doan, out, loi_doan):
+    """Tải danh sách + file giấy nộp tiền: Dịch vụ khác > Nộp thuế > Tra cứu GNT."""
+    os.makedirs(out, exist_ok=True)
+    print("\n>>> Giấy nộp tiền: Dịch vụ khác > Nộp thuế > Tra cứu GNT")
+    try:
+        d.mo_tra_cuu_gnt()
+    except Exception as e:
+        print("   lỗi mở Tra cứu GNT:", str(e).splitlines()[0][:200])
+        d.in_form()
+        loi_doan.append("GNT: không mở được trang Tra cứu GNT")
+        return
+    d.in_form()
+    from datetime import datetime, timedelta
+    viec, tat_ca, vi, cot = list(doan), [], -1, False
+    while vi + 1 < len(viec):
+        vi += 1
+        tu, den = viec[vi]
+        kiem_tra()
+        tien_do(0.5 + 0.5 * vi / len(viec), f"Tra cứu giấy nộp tiền {tu}-{den}")
+        print(f"\n>>> Tra cứu GNT: {tu} - {den}")
+        try:
+            co = d.tim_gnt(tu, den)
+        except QuaDai as e:
+            a1, a2 = (datetime.strptime(x, "%d/%m/%Y") for x in (tu, den))
+            if a1 >= a2:
+                continue
+            g = a1 + (a2 - a1) / 2
+            g = datetime(g.year, g.month, g.day)
+            viec[vi + 1:vi + 1] = [(tu, g.strftime("%d/%m/%Y")), ((g + timedelta(days=1)).strftime("%d/%m/%Y"), den)]
+            print(f"   trang báo: {e} -> chia nhỏ khoảng ngày")
+            continue
+        except Exception as e:
+            print("   lỗi tra GNT:", str(e).splitlines()[0][:200])
+            co = None
+        if co is None:
+            loi_doan.append(f"GNT {tu}-{den}")
+            print("   ⚠ không tra được đoạn này")
+            continue
+        if not co:
+            print("   0 giấy nộp tiền")
+            continue
+        trang = 1
+        while True:
+            rows = d.doc_bang()
+            if rows and not cot:
+                print("   Cột:", [k for k in rows[0] if not k.startswith("_")])
+                cot = True
+            for r in rows:
+                kiem_tra()
+                print("   -", " | ".join(x for x in r.get("_raw", []) if x)[:160])
+                so = next((v for k, v in r.items() if not k.startswith("_") and re.search(r"số (gnt|chứng từ|tham chiếu)|mã (tham chiếu|giao dịch)", k, re.I) and v), "")
+                r["_files"] = []
+                if r.get("_links"):
+                    r["_files"] = d.tai_file_dong(r["_row"], out, re.sub(r"[^\w.-]", "_", so or f"gnt_{tu.replace('/', '')}_{r['_row']}"))
+                    print(f"     file: {[os.path.basename(x) for x in r['_files']] or 'không có'}")
+                    if not d.page.locator("tr[data-hdrow]").count() and len(d.doc_bang()) < len(rows):
+                        try:
+                            ok = d.tim_gnt(tu, den) and d.toi_trang(trang) and d.doc_bang()
+                        except QuaDai:
+                            ok = False
+                        if not ok:
+                            print("   không mở lại được trang kết quả – bỏ qua tải file các GNT còn lại")
+                            break
+            tat_ca += rows
+            trang += 1
+            if trang > 100 or not d.trang_sau(trang):
+                break
+    jp = os.path.join(out, "ds_gnt.json")
+    cu = json.load(open(jp, encoding="utf-8")) if os.path.exists(jp) else []
+    key = lambda r: " | ".join(x for x in r.get("_raw", []) if x)
+    gop = {key(r): r for r in cu}
+    gop.update({key(r): r for r in tat_ca})
+    json.dump(list(gop.values()), open(jp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print(f"\nTổng {len(tat_ca)} giấy nộp tiền, tải {sum(len(r['_files']) for r in tat_ca)} file -> {out}")
+
+
 def run(a, pwd):
     out = os.path.join(a.out, "tokhai")
     os.makedirs(out, exist_ok=True)
@@ -332,8 +488,6 @@ def run(a, pwd):
     d = Dvc(prof, an=getattr(a, "an", True))
     try:
         d.dang_nhap(a.user, pwd)
-        if getattr(a, "gnt", False):
-            d.do_menu_gnt()
         tat_ca = []
         from datetime import datetime, timedelta
         t1, t2 = (datetime.strptime(x, "%d/%m/%Y") for x in (a.tu, a.den))
@@ -342,7 +496,7 @@ def run(a, pwd):
             e = min(t2, t1 + timedelta(days=29))
             doan.append((t1.strftime("%d/%m/%Y"), e.strftime("%d/%m/%Y")))
             t1 = e + timedelta(days=1)
-        viec = [(t, x) for t in (False, True) for x in doan]
+        viec = [(t, x) for t in (False, True) for x in doan] if getattr(a, "tokhai", True) else []
         loi_doan = []
         vi = -1
         while vi + 1 < len(viec):
@@ -412,7 +566,10 @@ def run(a, pwd):
         gop.update({key(r): r for r in tat_ca})
         json.dump(list(gop.values()), open(jp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         n_file = sum(len(r["_files"]) for r in tat_ca)
-        print(f"\nTổng {len(tat_ca)} hồ sơ, tải {n_file} file -> {out}")
+        if viec:
+            print(f"\nTổng {len(tat_ca)} hồ sơ, tải {n_file} file -> {out}")
+        if getattr(a, "gnt", False):
+            tai_gnt(d, doan, os.path.join(os.path.dirname(out), "gnt"), loi_doan)
         if loi_doan:
             print(f"⚠ Chưa tra được {len(loi_doan)} đoạn: {', '.join(loi_doan)} – chạy lại để tải đủ")
         return {"ho_so": len(tat_ca), "file": n_file, "loi_doan": loi_doan}

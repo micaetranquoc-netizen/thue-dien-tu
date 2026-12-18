@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.8.6"
+VERSION = "1.8.7"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -342,7 +342,7 @@ def worker(d):
                 import tai_to_khai
                 print("\n>>> Tờ khai + giấy nộp tiền: Tra cứu hồ sơ trên dichvucong.gdt.gov.vn (2 tab: DVC và Thuế điện tử)")
                 try:
-                    kt = tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, an=d.get("an", True), gnt="gnt" in jobs,
+                    kt = tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, an=d.get("an", True), gnt="gnt" in jobs, tokhai="tokhai" in jobs,
                                               out=os.path.join(goc, "to_khai"),
                                               profile=os.path.join(DATA, "profiles_dvc", mst)),
                                     get_pw("etax", a["etax_user"]))
@@ -642,8 +642,11 @@ def _first(r, *names):
 
 
 def _num(s):
+    t = str(s).strip().replace(" ", "")
+    if re.fullmatch(r"-?\d{1,3}(\.\d{3})+(,\d+)?", t):  # kiểu VN: 1.970.144.278 hoặc 1.234,5
+        t = t.replace(".", "").replace(",", ".")
     try:
-        return float(str(s).replace(",", ""))
+        return float(t.replace(",", ""))
     except (TypeError, ValueError):
         return None
 
@@ -737,26 +740,52 @@ def to_khai(mst):
     return rows
 
 
+def _gnt_xml(f):
+    row = {}
+    for _, data in _xml_texts(f)[:3]:
+        try:
+            r = _root(data)
+            row = {k: v for k, v in {
+                "so_ct": _first(r, "SoGNT", "soGNT", "SoCTu", "soCTu", "SoChungTu", "soThamChieu", "SoThamChieu"),
+                "ngay_nop": _first(r, "NgayNop", "ngayNop", "NgayCTu", "ngayCTu", "NgayLap", "ngayLap"),
+                "ngan_hang": _first(r, "TenNH", "tenNH", "TenNHang", "NganHang", "tenNHang"),
+                "noi_dung": _first(r, "NoiDung", "noiDung", "NDungNop", "TenTMuc", "noiDungKT"),
+                "so_tien": _num(_first(r, "TongTien", "tongTien", "SoTien", "soTien", "TongSoTien"))}.items() if v not in (None, "")}
+            if row:
+                break
+        except Exception:
+            pass
+    return row
+
+
 def gnt(mst):
     d = os.path.join(out_dir(), mst, "to_khai", "gnt")
     rows = [{"so_ct": r["ma_ho_so"], "ngay_nop": r["ngay_nop"], "noi_dung": r["to_khai"] or r["chi_tiet"],
              "trang_thai": r["trang_thai"], "nguon": r["nguon"], "file": r["file"], "ten_file": r["ten_file"]}
             for r in ho_so(mst) if r["la_gnt"]]
-    for f in sorted(glob.glob(os.path.join(d, "*"))):
-        row = {"file": f, "ten_file": os.path.basename(f),
-               "ngay_tai": time.strftime("%d/%m/%Y", time.localtime(os.path.getmtime(f)))}
-        for _, data in _xml_texts(f)[:1]:
-            try:
-                r = _root(data)
-                row.update({
-                    "so_ct": _first(r, "SoGNT", "soGNT", "SoCTu", "soCTu", "SoChungTu"),
-                    "ngay_nop": _first(r, "NgayNop", "ngayNop", "NgayCTu", "ngayCTu", "NgayLap"),
-                    "ngan_hang": _first(r, "TenNH", "tenNH", "TenNHang", "NganHang"),
-                    "noi_dung": _first(r, "NoiDung", "noiDung", "NDungNop", "TenTMuc"),
-                    "so_tien": _num(_first(r, "TongTien", "tongTien", "SoTien", "soTien", "TongSoTien"))})
-            except Exception:
-                pass
+    dung = set()
+
+    def col(r, pat):
+        return next((v for k, v in r.items() if not k.startswith("_") and v and re.search(pat, k, re.I)), "")
+    jp = os.path.join(d, "ds_gnt.json")
+    for r in (json.load(open(jp, encoding="utf-8")) if os.path.exists(jp) else []):
+        raw = [x for x in (r.get("_raw") or []) if x]
+        f = (r.get("_files") or [""])[0]
+        dung.update(os.path.realpath(x) for x in r.get("_files") or [])
+        tien = col(r, r"số tiền|tổng tiền|tiền nộp")
+        row = {"so_ct": col(r, r"số (gnt|chứng từ|tham chiếu)|mã (tham chiếu|giao dịch)|số giấy"),
+               "ngay_nop": col(r, r"ngày (nộp|lập|gửi|chứng từ)|ngày"),
+               "noi_dung": col(r, r"nội dung|loại|tiểu mục|khoản"), "ngan_hang": col(r, r"ngân hàng|nh "),
+               "so_tien": _num(tien) if tien else None, "trang_thai": col(r, r"trạng thái|tình trạng"),
+               "nguon": "Tra cứu GNT", "file": f, "ten_file": os.path.basename(f), "chi_tiet": " | ".join(raw)}
+        if f and os.path.isfile(f):
+            row.update({k: v for k, v in _gnt_xml(f).items() if not row.get(k)})
         rows.append(row)
+    for f in sorted(glob.glob(os.path.join(d, "*"))):  # file lẻ chưa gắn dòng nào
+        if f.endswith(".json") or os.path.realpath(f) in dung:
+            continue
+        rows.append({"file": f, "ten_file": os.path.basename(f), "nguon": "File",
+                     "ngay_tai": time.strftime("%d/%m/%Y", time.localtime(os.path.getmtime(f))), **_gnt_xml(f)})
     return rows
 
 

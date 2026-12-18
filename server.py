@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -740,21 +740,54 @@ def to_khai(mst):
     return rows
 
 
+_GNT_TAG = {  # tên thẻ XML GNT (bỏ "_", chữ thường) -> cột
+    "so_ct": ("sognt", "sogiaynoptien", "soctu", "sochungtu"),
+    "ngay_lap": ("ngaylap", "ngaylapgnt", "nlap", "ngaygnt", "ngaylapct"),
+    "ngay_nop": ("ngaynopthue", "ngaynop", "ngaynopgnt", "ngayctu", "ngaychungtu", "ngaynhantien"),
+    "noi_dung": ("noidung", "noidungkt", "ndkt", "ndung", "tenndkt", "noidungnop", "tentmuc", "tentieumuc"),
+    "tieu_muc": ("matmuc", "tieumuc", "matieumuc", "mandkt", "tmuc"),
+    "ky_thue": ("kythue", "kyt", "kytinhthue"),
+    "ngan_hang": ("tennh", "tennhang", "tennganhang", "tennhtm", "tennhnop", "nganhang"),
+    "hinh_thuc": ("hinhthuc", "hinhthucnop", "htnop", "tenhtnop"),
+    "loai_tien": ("loaitien", "matiente", "loaitiente"),
+    "so_tien": ("tongtien", "tongsotien", "tongtiennop", "sotien"),
+}
+_GNT_NHIEU = ("noi_dung", "tieu_muc", "ky_thue")  # nhiều dòng khoản nộp -> ghép
+
+
 def _gnt_xml(f):
+    """Đọc file XML giấy nộp tiền (hoặc zip chứa XML): lấy các thông tin giống Catiso."""
     row = {}
     for _, data in _xml_texts(f)[:3]:
         try:
             r = _root(data)
-            row = {k: v for k, v in {
-                "so_ct": _first(r, "SoGNT", "soGNT", "SoCTu", "soCTu", "SoChungTu", "soThamChieu", "SoThamChieu"),
-                "ngay_nop": _first(r, "NgayNop", "ngayNop", "NgayCTu", "ngayCTu", "NgayLap", "ngayLap"),
-                "ngan_hang": _first(r, "TenNH", "tenNH", "TenNHang", "NganHang", "tenNHang"),
-                "noi_dung": _first(r, "NoiDung", "noiDung", "NDungNop", "TenTMuc", "noiDungKT"),
-                "so_tien": _num(_first(r, "TongTien", "tongTien", "SoTien", "soTien", "TongSoTien"))}.items() if v not in (None, "")}
-            if row:
-                break
         except Exception:
-            pass
+            continue
+        gt = {}
+        for e in r.iter():
+            if not isinstance(e.tag, str) or len(e):
+                continue
+            v = (e.text or "").strip()
+            if not v:
+                continue
+            key = e.tag.split("}")[-1].replace("_", "").lower()
+            for col, tags in _GNT_TAG.items():
+                if key in tags:
+                    gt.setdefault(col, [])
+                    if v not in gt[col]:
+                        gt[col].append(v)
+        for col, vs in gt.items():
+            if col in _GNT_NHIEU:
+                row[col] = ", ".join(vs)
+            elif col == "so_tien":
+                row[col] = _num(vs[0])
+            elif col in ("ngay_lap", "ngay_nop"):
+                m = re.match(r"(\d{4})-(\d{2})-(\d{2})", vs[0])
+                row[col] = f"{m[3]}/{m[2]}/{m[1]}" if m else vs[0][:10]
+            else:
+                row[col] = vs[0]
+        if row:
+            break
     return row
 
 
@@ -778,9 +811,16 @@ def gnt(mst):
                "ngay_nop": col(r, r"ngày (nộp|lập|gửi|chứng từ)|ngày"),
                "noi_dung": col(r, r"nội dung|tiểu mục|khoản nộp"), "ngan_hang": col(r, r"ngân hàng|nh "),
                "so_tien": _num(tien) if tien else None, "trang_thai": col(r, r"trạng thái|tình trạng"),
-               "nguon": "Tra cứu GNT", "file": f, "ten_file": os.path.basename(f), "chi_tiet": " | ".join(raw)}
-        if f and os.path.isfile(f):
-            row.update({k: v for k, v in _gnt_xml(f).items() if not row.get(k)})
+               "loai_tien": col(r, r"loại tiền"), "kenh": "eTax",
+               "nguon": "Tra cứu GNT", "file": f, "ten_file": os.path.basename(f), "chi_tiet": " | ".join(raw),
+               "files": r.get("_files") or []}
+        for x in row["files"]:
+            if os.path.isfile(x) and re.search(r"\.(xml|zip)$", x, re.I):
+                row.update({k: v for k, v in _gnt_xml(x).items() if not row.get(k)})
+            if x.lower().endswith(".pdf"):
+                row["pdf"] = x
+            elif re.search(r"\.(xml|zip)$", x, re.I):
+                row["xml"] = x
         rows.append(row)
     for f in sorted(glob.glob(os.path.join(d, "*"))):  # file lẻ chưa gắn dòng nào
         if f.endswith(".json") or os.path.realpath(f) in dung:

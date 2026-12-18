@@ -8,7 +8,7 @@ Không tự làm được bước nào thì hiện cửa sổ Edge và nhờ ng�
   python tai_to_khai.py -u 0101234567-QL --tu 01/01/2026 --den 30/11/2026
 """
 import argparse, getpass, json, os, re, time
-from dieu_khien import kiem_tra, tien_do
+from dieu_khien import kiem_tra, tien_do, DungTai
 
 
 class QuaDai(Exception):
@@ -259,6 +259,8 @@ class Dvc:
         if getattr(self, "top", None):
             self.page, self.top = self.top, None
 
+    HDR_GNT = r"STT.*Số tiền|Số tiền.*STT|Số giấy nộp tiền.*Trạng thái"
+
     def tim_gnt(self, tu, den):
         """Điền khoảng ngày (+ captcha nếu có) rồi tra cứu. True: có bảng, False: 0 kết quả, None: không tra được."""
         for i in range(4):
@@ -267,23 +269,38 @@ class Dvc:
                 self.mo_tra_cuu_gnt()
             p = self.page
             o1, o2 = None, None
-            for a in ("Ngày nộp thuế từ ngày", "từ ngày", "Từ ngày", "Ngày nộp từ", "Ngày lập từ"):
-                o1 = o1 or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
-            for a in ("Đến ngày", "đến ngày"):
-                o2 = o2 or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
-            if not (o1 and o2) or o1 == o2:
+            # form eTax có 3 cặp ngày (lập GNT / gửi GNT / nộp thuế): lấy đúng cặp "Ngày nộp thuế",
+            # ô "Đến ngày" là ô ngày ngay sau ô "từ ngày" của cùng cặp
+            date_xp = "following::input[contains(@placeholder,'/') or contains(@placeholder,'dd') or contains(@class,'date')][1]"
+            for a in ("Ngày nộp thuế từ ngày", "Ngày nộp thuế", "Ngày nộp từ", "Từ ngày", "từ ngày"):
+                o1 = self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/{date_xp}"))
+                if o1:
+                    o2 = self._hien(o1.locator("xpath=" + date_xp))
+                    break
+            if not (o1 and o2):
                 ds = [e for e in p.locator("input[placeholder*='dd' i], input[placeholder*='/'], input.datepicker, "
                                            "input[class*='date' i], input[type=date]").all() if e.is_visible()]
                 if len(ds) >= 2:
-                    o1, o2 = ds[0], ds[1]
+                    o1, o2 = (ds[4], ds[5]) if len(ds) >= 6 else (ds[0], ds[1])
             if not (o1 and o2):
                 self.in_form()
                 return None
             for o, v in ((o1, tu), (o2, den)):
-                o.click()
-                o.fill("")
-                o.type(v, delay=20)
-                o.press("Escape")
+                try:
+                    o.click(timeout=5000)
+                    o.fill("")
+                    o.type(v, delay=20)
+                    o.press("Escape")
+                except Exception:
+                    pass
+                if (o.input_value() or "").strip() != v:  # ô chỉ đọc / lịch chặn gõ -> gán thẳng
+                    o.evaluate("(e, v) => { e.removeAttribute('readonly'); e.value = v;"
+                               " e.dispatchEvent(new Event('input', {bubbles: true}));"
+                               " e.dispatchEvent(new Event('change', {bubbles: true})); }", v)
+            try:
+                p.locator("body").click(position={"x": 5, "y": 5}, timeout=3000)  # đóng lịch chọn ngày
+            except Exception:
+                pass
             cap = None
             for a in ("Mã xác nhận", "Mã kiểm tra", "Mã captcha", "Captcha"):
                 cap = cap or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
@@ -309,9 +326,9 @@ class Dvc:
             if m:
                 print(f"   Trang báo: có {m[1]} bản ghi")
             if (m and m[1] == "0") or (re.search(r"không có dữ liệu|không tìm thấy|tổng số bản ghi:?\s*0\b", txt, re.I)
-                                      and not self.doc_bang()):
+                                      and not self.doc_bang(self.HDR_GNT)):
                 return False
-            if self.doc_bang():
+            if self.doc_bang(self.HDR_GNT):
                 return True
             tb = []
             for sel in (".lobibox-notify-msg", ".swal2-html-container", ".alert:visible", ".text-danger:visible",
@@ -380,11 +397,14 @@ class Dvc:
         self.nho_nguoi_dung("Không tự tra cứu được. Hãy nhập ngày + mã xác nhận và bấm Tìm kiếm trên Edge.")
         return True if self.doc_bang() else None  # None = không tra được (khác 0 hồ sơ)
 
-    def doc_bang(self):
-        """Đọc bảng kết quả hiện tại: list dict theo tiêu đề cột."""
-        return self.page.evaluate("""() => {
+    def doc_bang(self, hdr=None):
+        """Đọc bảng kết quả hiện tại: list dict theo tiêu đề cột. hdr: regex bắt buộc có trong dòng tiêu đề."""
+        return self.page.evaluate("""(hdr) => {
             const txt = e => (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
-            const ts = [...document.querySelectorAll('table')].filter(x => x.offsetParent !== null && x.querySelector('tr td'));
+            let ts = [...document.querySelectorAll('table')].filter(x => x.offsetParent !== null && x.querySelector('tr td'));
+            if (hdr) ts = ts.filter(x => { const rs = [...x.querySelectorAll('tr')], h = rs.find(r => r.querySelector('th')) || rs[0];
+                                           return h && new RegExp(hdr, 'i').test(txt(h)); });
+            if (hdr) ts = ts.filter(x => !ts.some(y => y !== x && x.contains(y)));  // bảng trong cùng
             if (!ts.length) return [];
             const t = ts.find(x => /mã hồ sơ|tờ khai|tên tthc|số chứng từ|số gnt|giấy nộp|số tham chiếu|mã tham chiếu/i.test(txt(x))) || ts.sort((a, b) => b.rows.length - a.rows.length)[0];
             const trs = [...t.querySelectorAll('tr')];
@@ -399,7 +419,7 @@ class Dvc:
                 o._links = [...tr.querySelectorAll('a,button,i[onclick],span[onclick]')].length;
                 return o;
             });
-        }""")
+        }""", hdr)
 
     def trang_sau(self, so):
         try:
@@ -408,8 +428,10 @@ class Dvc:
             m = None
         if m and so > int(m[2]):
             return False
-        nut = self.page.locator(f"xpath=//*[self::a or self::button or self::li][normalize-space(.)='{so}']")
-        if not nut.count() and m:  # ô "Đến trang" + nút Go
+        nut = self.page.locator(f"xpath=//*[self::a or self::button or self::li][normalize-space(.)='{so}']"
+                                f"[not(ancestor::*[contains(@class,'datepicker') or contains(@class,'calendar')])]")
+        nut_hien = self._hien(nut)
+        if not nut_hien and m:  # ô "Đến trang" + nút Go
             o = self._hien(self.page.locator("xpath=//*[contains(normalize-space(text()),'Đến trang')]/following::input[1]"))
             if o:
                 o.fill(str(so))
@@ -417,9 +439,12 @@ class Dvc:
                 (go.click() if go else o.press("Enter"))
                 self.page.wait_for_timeout(3000)
                 return True
-        if not nut.count():
+        if not nut_hien:
             return False
-        nut.last.click()
+        try:
+            nut_hien.click(timeout=8000)
+        except Exception:
+            return False
         self.page.wait_for_timeout(2500)
         return True
 
@@ -525,7 +550,7 @@ def tai_gnt(d, doan, out, loi_doan):
             continue
         trang = 1
         while True:
-            rows = d.doc_bang()
+            rows = d.doc_bang(d.HDR_GNT)
             if rows and not cot:
                 print("   Cột:", [k for k in rows[0] if not k.startswith("_")])
                 cot = True
@@ -540,9 +565,20 @@ def tai_gnt(d, doan, out, loi_doan):
                 if r.get("_links"):
                     r["_files"] = d.tai_file_dong(r["_row"], out, re.sub(r"[^\w.-]", "_", so or f"gnt_{tu.replace('/', '')}_{r['_row']}"))
                     print(f"     file: {[os.path.basename(x) for x in r['_files']] or 'không có'}")
-                    if not d.page.locator("tr[data-hdrow]").count() and len(d.doc_bang()) < len(rows):
+                    if not globals().get("_DA_IN_THE"):
+                        for x in r["_files"]:  # ghi tên các thẻ XML của 1 GNT (để đối chiếu cột)
+                            try:
+                                import zipfile
+                                b = zipfile.ZipFile(x).read(zipfile.ZipFile(x).namelist()[0]) if x.lower().endswith(".zip") else open(x, "rb").read()
+                                the = sorted(set(re.findall(rb"<([A-Za-z_][\w.-]*)[ >]", b[:200000])))
+                                print("     thẻ XML GNT:", b" ".join(the)[:700].decode("utf-8", "ignore"))
+                                globals()["_DA_IN_THE"] = True
+                                break
+                            except Exception:
+                                pass
+                    if not d.page.locator("tr[data-hdrow]").count() and len(d.doc_bang(d.HDR_GNT)) < len(rows):
                         try:
-                            ok = d.tim_gnt(tu, den) and d.toi_trang(trang) and d.doc_bang()
+                            ok = d.tim_gnt(tu, den) and d.toi_trang(trang) and d.doc_bang(d.HDR_GNT)
                         except QuaDai:
                             ok = False
                         if not ok:
@@ -650,7 +686,13 @@ def run(a, pwd):
         if viec:
             print(f"\nTổng {len(tat_ca)} hồ sơ, tải {n_file} file -> {out}")
         if getattr(a, "gnt", False):
-            tai_gnt(d, doan, os.path.join(os.path.dirname(out), "gnt"), loi_doan)
+            try:
+                tai_gnt(d, doan, os.path.join(os.path.dirname(out), "gnt"), loi_doan)
+            except DungTai:
+                raise
+            except Exception as e:
+                print("❌ LỖI giấy nộp tiền:", str(e).splitlines()[0][:300])
+                loi_doan.append("GNT: " + str(e).splitlines()[0][:120])
         if loi_doan:
             print(f"⚠ Chưa tra được {len(loi_doan)} đoạn: {', '.join(loi_doan)} – chạy lại để tải đủ")
         return {"ho_so": len(tat_ca), "file": n_file, "loi_doan": loi_doan}

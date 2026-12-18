@@ -8,13 +8,13 @@
 :root{--blue:#0b4ea2;--blue2:#1565c0;--green:#1e8e3e;--bd:#dde3ea;--bg:#f3f6fa;--mut:#6b7785}
 *{box-sizing:border-box}
 body{margin:0;font:14px "Segoe UI",system-ui,sans-serif;background:var(--bg);color:#1d2733}
-header{background:var(--blue);color:#fff;padding:12px 20px 0}
+header{background:#fff;color:#1d2733;padding:8px 18px;border-bottom:1px solid var(--bd)}
 .top{display:flex;align-items:center;gap:12px}
-.logo{background:#fff;color:var(--blue);font-weight:800;border-radius:8px;padding:6px 9px}
-.brand b{display:block;font-size:15px}.brand small{opacity:.8}
+.logo{background:var(--blue);color:#fff;font-weight:800;border-radius:8px;padding:6px 9px}
+.brand b{display:block;font-size:15px;color:var(--blue)}.brand small{color:var(--mut);font-size:11px}
 .hbtn{margin-left:auto;display:flex;gap:6px}
-.hbtn button{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:4px;padding:7px 12px;cursor:pointer;font-weight:600}
-.hbtn button:hover{background:rgba(255,255,255,.15)}
+.hbtn button{background:#fff;color:#1d2733;border:1px solid var(--bd);border-radius:4px;padding:7px 12px;cursor:pointer;font-weight:600}
+.hbtn button:hover{background:#f0f4f9}
 .tabs{display:flex;gap:4px;margin-top:14px}
 .tab{padding:9px 16px;border-radius:6px 6px 0 0;background:rgba(255,255,255,.12);color:#fff;cursor:pointer;font-weight:600;user-select:none}
 .tab.on{background:var(--bg);color:var(--blue)}
@@ -32,14 +32,18 @@ input,select{font:inherit;padding:7px 8px;border:1px solid #c8d1db;border-radius
 .pill{border-radius:20px;padding:6px 13px;font-weight:500}
 .mut{color:var(--mut);font-size:12px}
 /* MST picker */
-.msel{position:relative;width:640px;max-width:100%}
+.msel{position:relative;width:420px;max-width:40vw}
+header .msel>.box{font-weight:700;text-transform:uppercase;border:0;padding:6px 8px;font-size:14px}
+#modSel{font-weight:600;padding:5px 8px;border-radius:6px}
+.ptitle{display:flex;align-items:center;gap:12px;margin:2px 0 10px}.ptitle h2{margin:0;font-size:19px}
+.tool h3,.tool [onclick^="quickJob"]{display:none!important}
 .msel>.box{border:1px solid #c8d1db;border-radius:4px;padding:9px 12px;cursor:pointer;background:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .msel .dd{position:absolute;z-index:20;left:0;right:0;top:100%;background:#fff;border:1px solid #c8d1db;box-shadow:0 6px 18px rgba(0,0,0,.12);max-height:320px;overflow:auto;display:none}
 .msel.open .dd{display:block}
 .msel .dd label{display:flex;gap:8px;padding:7px 12px;cursor:pointer}.msel .dd label:hover{background:#f0f4f9}
 .msel .dd .act{display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--bd);position:sticky;top:0;background:#fff}
 /* grid */
-.gwrap{overflow:auto;max-height:calc(100vh - 360px);border:1px solid var(--bd);border-radius:6px}
+.gwrap{overflow:auto;max-height:calc(100vh - 290px);border:1px solid var(--bd);border-radius:6px}
 table.g{border-collapse:collapse;width:100%;font-size:13px}
 .g th{position:sticky;top:0;background:#f7f9fc;z-index:2;color:var(--blue);font-weight:600;padding:8px 6px;border-bottom:1px solid var(--bd);cursor:pointer;white-space:nowrap}
 .g th small{display:block;color:var(--mut);font-weight:400;font-size:11px}
@@ -82,19 +86,23 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
   <div class="top">
     <div class="logo">HD</div>
     <div class="brand"><b>HDMAX</b><small>Hóa đơn · Tờ khai · Giấy nộp tiền</small></div>
+    <div class="msel" id="msel"><div class="box" id="mselBox">(chưa có MST)</div><div class="dd" id="mselDd"></div></div>
+    <select id="modSel" title="Chọn mục">
+      <option value="tai">📥 Tải dữ liệu</option><option value="hd">🧾 QL Hóa đơn</option><option value="bk">📦 Bảng kê hàng hóa</option>
+      <option value="tk">📄 Tờ khai thuế</option><option value="gnt">💵 Giấy nộp tiền</option></select>
     <div class="hbtn">
-      <button onclick="checkUpd(true)">⟳ Kiểm tra cập nhật</button>
+      <button onclick="checkUpd(true)" title="Kiểm tra cập nhật">⟳ Cập nhật</button>
       <button onclick="openAcc()">👥 Quản lý MST</button>
-      <button onclick="setOut()">⚙ Thư mục lưu</button>
-      <button onclick="openDir()">📁 Mở thư mục lưu</button>
+      <button onclick="setOut()" title="Thư mục lưu">⚙ Thư mục lưu</button>
+      <button onclick="openDir()" title="Mở thư mục lưu">📁</button>
     </div>
   </div>
-  <div class="tabs" id="tabs">
-    <div class="tab on" data-t="tai">📥 Tải dữ liệu</div>
-    <div class="tab" data-t="hd">🧾 Danh sách hóa đơn</div>
-    <div class="tab" data-t="bk">📦 Bảng kê hàng hóa</div>
-    <div class="tab" data-t="tk">📄 Tờ khai thuế</div>
-    <div class="tab" data-t="gnt">💵 Giấy nộp tiền</div>
+  <div class="tabs hide" id="tabs">
+    <div class="tab on" data-t="tai">Tải dữ liệu</div>
+    <div class="tab" data-t="hd">Danh sách hóa đơn</div>
+    <div class="tab" data-t="bk">Bảng kê hàng hóa</div>
+    <div class="tab" data-t="tk">Tờ khai thuế</div>
+    <div class="tab" data-t="gnt">Giấy nộp tiền</div>
   </div>
 </header>
 
@@ -104,16 +112,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
   <button class="btn" onclick="$('#updBar').classList.add('hide')">Để sau</button>
 </div>
 <main>
-  <div class="card">
-    <div class="row" style="justify-content:space-between">
-      <h3>1. Mã số thuế</h3>
-      <span><span class="mut">✓ Mật khẩu lưu an toàn trong Windows</span>
-      <button class="btn" onclick="openAcc()">Quản lý danh sách MST</button></span>
-    </div>
-    <div class="msel" id="msel"><div class="box" id="mselBox">(chưa có MST)</div><div class="dd" id="mselDd"></div></div>
-    <div class="mut" id="mselInfo" style="margin-top:6px"></div>
-  </div>
-
+  <div class="ptitle"><h2 id="ptTen">Tải dữ liệu</h2><button class="btn b" id="ptTai"></button><span class="mut" id="mselInfo"></span></div>
   <div class="card">
     <div class="row">
       <label class="f">Từ ngày<input type="date" id="tu"></label>
@@ -271,9 +270,13 @@ function kyChange(){const k=$('#ky').value,y=+$('#nam').value||new Date().getFul
 $('#ky').onchange=kyChange;$('#nam').onchange=kyChange;
 
 /* ---------- tabs ---------- */
-function showTab(t){CUR=t;$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));
+const MOD={tai:['Tải dữ liệu',''],hd:['Hóa đơn','Tải hóa đơn'],bk:['Bảng kê hàng hóa',''],tk:['Tờ khai thuế','Tải tờ khai'],gnt:['Giấy nộp tiền','Tải giấy nộp tiền']};
+function showTab(t){CUR=t;$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));$('#modSel').value=t;
+  const [ten,nut]=MOD[t]||['',''];$('#ptTen').textContent=ten;const b=$('#ptTai');b.textContent=nut;b.classList.toggle('hide',!nut);
+  b.onclick=()=>startJob(t=='hd'?[$('#hdLoai').value]:t=='tk'?['tokhai']:['gnt']);
   $$('section[data-p]').forEach(x=>x.classList.toggle('hide',x.dataset.p!=t));reloadCur()}
 $$('.tab').forEach(x=>x.onclick=()=>showTab(x.dataset.t));
+$('#modSel').onchange=e=>showTab(e.target.value);
 function reloadCur(){({hd:loadHd,bk:loadBk,tk:loadTk,gnt:loadGnt}[CUR]||(()=>{}))()}
 
 /* ---------- MST ---------- */
@@ -457,10 +460,13 @@ function ctExcel(){const num=x=>{x=x.replace(/^\[[^\]]+\]\s*/,'').trim();const n
   const rows=[...$('#ctTbl').rows].slice(1).map(r=>{const c=[...r.cells].map(x=>x.innerText.trim());return c.length<4?{a:'',b:c[1]||'',c:'',d:''}:{a:c[0],b:c[1],c:num(c[2]),d:num(c[3])}});
   const i=(CTDATA&&CTDATA.info)||{};xuatExcel(`To_khai_${(i.mau||'').replace(/\//g,'-')}_${(i.ky||'').replace(/\//g,'-')}`,
     [['a','Mã CT'],['b','Chỉ tiêu'],['c','Giá trị HHDV'],['d','Thuế GTGT']],rows)}
-async function loadGnt(){const rows=await fetchAll('gnt');
-  grid('gGnt',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'so_ct',t:'Số giấy nộp tiền'},{k:'so_tham_chieu',t:'Số tham chiếu/Mã GD'},{k:'so_chung_tu',t:'Số chứng từ'},{k:'ngay_nop',t:'Ngày nộp'},{k:'noi_dung',t:'Nội dung',w:280},
-    {k:'ngan_hang',t:'Ngân hàng'},{k:'so_tien',t:'Số tiền',sum:1},{k:'trang_thai',t:'Trạng thái',opts:1},{k:'nguon',t:'Nguồn',opts:1},{k:'ten_file',t:'Tên file'},{k:'ngay_tai',t:'Ngày tải'},
-    {k:'file',t:'File',nofilter:1,noexp:1,r:r=>fileLink(r.file)}],rows,'giay_nop_tien')}
+async function loadGnt(){const rows=await fetchAll('gnt');rows.sort((a,b)=>(vnIso(b.ngay_nop)||'').localeCompare(vnIso(a.ngay_nop)||''));
+  grid('gGnt',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'kenh',t:'Kênh',opts:1},{k:'so_ct',t:'Số GNT'},{k:'ngay_lap',t:'Ngày lập'},{k:'ngay_nop',t:'Ngày nộp thuế'},
+    {k:'noi_dung',t:'Nội dung nộp',w:260},{k:'tieu_muc',t:'Tiểu mục'},{k:'ky_thue',t:'Kỳ thuế'},{k:'so_tien',t:'Số tiền',sum:1},{k:'loai_tien',t:'Loại tiền',opts:1},
+    {k:'trang_thai',t:'Trạng thái',opts:1},{k:'hinh_thuc',t:'Hình thức nộp',opts:1},{k:'ngan_hang',t:'Ngân hàng'},
+    {k:'so_tham_chieu',t:'Số tham chiếu/Mã GD'},{k:'so_chung_tu',t:'Số chứng từ'},
+    {k:'file',t:'File',nofilter:1,noexp:1,r:r=>[r.pdf?fileLink(r.pdf,'PDF'):'',r.xml?fileLink(r.xml,'XML'):'',(!r.pdf&&!r.xml&&r.file)?fileLink(r.file):''].filter(Boolean).join(' ')}],rows,'giay_nop_tien')}
+const vnIso=s=>{const m=/(\d{2})\/(\d{2})\/(\d{4})/.exec(s||'');return m?m[3]+m[2]+m[1]:''};
 
 /* ---------- job ---------- */
 let NEXT=0,POLL=null;
@@ -473,7 +479,7 @@ function copyLog(){const t=$('#log').textContent;if(!t)return alert('Log trống
 async function stopJob(){if(!confirm('Dừng tải? Dữ liệu đã tải được giữ lại.'))return;
   await api('/api/job/stop',{method:'POST'});$('#btnStop').disabled=true;$('#btnStop').textContent='⏹ Đang dừng…'}
 const runJob=()=>startJob($$('.job:checked').map(x=>x.value));
-function quickJob(j){showTab('tai');startJob(j)}
+function quickJob(j){startJob(j)}
 async function poll(){clearTimeout(POLL);const j=await (await api('/api/job?since='+NEXT)).json();NEXT=j.next;
   if(j.log){const l=$('#log');l.textContent+=j.log;l.scrollTop=l.scrollHeight}
   $('#jobStatus').textContent=j.status||'';$('#btnRun').disabled=j.running;
@@ -499,8 +505,8 @@ async function doUpd(){const r=await api('/api/update/install',{method:'POST'});
   $('#updBtn').disabled=true;const t=setInterval(async()=>{try{const s=await (await api('/api/update/status')).json();
     $('#updTxt').textContent=s.msg+(s.state=='download'?` ${s.pct}%`:'');
     if(s.state=='error'){clearInterval(t);$('#updBtn').disabled=false}}catch(e){clearInterval(t);$('#updTxt').textContent='Đang cài bản mới, ứng dụng sẽ tự mở lại...'}},700)}
-loadCfg().then(()=>{poll();checkUpd(false);
-  if(CFG.version)$('.brand small').textContent='Phiên bản '+CFG.version+' · Hóa đơn · Tờ khai · Giấy nộp tiền';
+showTab('tai');loadCfg().then(()=>{poll();checkUpd(false);
+  if(CFG.version)$('.brand small').textContent='Phiên bản '+CFG.version;
   if(!CFG.accounts.length){openAcc();$('#accHint').classList.remove('hide')}});
 </script>
 </body>

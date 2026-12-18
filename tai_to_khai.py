@@ -178,6 +178,24 @@ class Dvc:
         except Exception:
             pass
 
+    def do_menu_gnt(self):
+        """Dò các mục menu liên quan nộp thuế / chứng từ / giấy nộp tiền (để tìm nơi tra cứu GNT)."""
+        p = self.page
+        try:
+            p.goto(BASE, wait_until="domcontentloaded", timeout=60000)
+            p.wait_for_timeout(2500)
+            ds = p.evaluate("""() => [...document.querySelectorAll('a,li,button,span')]
+                .map(e => [(e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim(), e.getAttribute('href') || e.getAttribute('onclick') || ''])
+                .filter(([t]) => t && t.length < 80 && /nộp thuế|nộp tiền|chứng từ|giấy nộp|nghĩa vụ|tra cứu/i.test(t))""")
+            seen, out = set(), []
+            for t, h in ds:
+                if (t, h) not in seen:
+                    seen.add((t, h))
+                    out.append(f"{t} -> {h}" if h else t)
+            print("   Menu liên quan nộp thuế/chứng từ:", " || ".join(out)[:2500])
+        except Exception as e:
+            print("   không dò được menu:", str(e)[:150])
+
     def toi_trang(self, trang):
         for k in range(2, trang + 1):
             if not self.trang_sau(k):
@@ -314,6 +332,8 @@ def run(a, pwd):
     d = Dvc(prof, an=getattr(a, "an", True))
     try:
         d.dang_nhap(a.user, pwd)
+        if getattr(a, "gnt", False):
+            d.do_menu_gnt()
         tat_ca = []
         from datetime import datetime, timedelta
         t1, t2 = (datetime.strptime(x, "%d/%m/%Y") for x in (a.tu, a.den))

@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.8.5"
+VERSION = "1.8.6"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -342,7 +342,7 @@ def worker(d):
                 import tai_to_khai
                 print("\n>>> Tờ khai + giấy nộp tiền: Tra cứu hồ sơ trên dichvucong.gdt.gov.vn (2 tab: DVC và Thuế điện tử)")
                 try:
-                    kt = tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, an=d.get("an", True),
+                    kt = tai_to_khai.run(Namespace(user=a["etax_user"], tu=tu, den=den, an=d.get("an", True), gnt="gnt" in jobs,
                                               out=os.path.join(goc, "to_khai"),
                                               profile=os.path.join(DATA, "profiles_dvc", mst)),
                                     get_pw("etax", a["etax_user"]))

@@ -225,28 +225,37 @@ class Dvc:
             self.page.wait_for_timeout(2500)
         elif not web(self.page):
             self.page = next((pg for pg in reversed(self.ctx.pages) if web(pg)), p)
-        # form nằm trong khung lồng (iframe) -> mở thẳng trang của khung đó
-        if not self._hien(self.page.locator("input:not([type=hidden])")):
-            for fr in self.page.frames[1:]:
+        # Tra cứu GNT là trang thuế điện tử (etaxnnt) nằm trong khung lồng -> làm việc trong khung đó
+        self.top = None
+        trang = self.page
+        for _ in range(30):
+            khung = []
+            for fr in trang.frames[1:]:
                 try:
-                    if fr.url.startswith("http") and fr.locator("input:not([type=hidden])").count():
-                        print("   (form Tra cứu GNT nằm trong khung:", fr.url, ")")
-                        self.page.goto(fr.url, wait_until="domcontentloaded", timeout=60000)
-                        self.page.wait_for_timeout(2500)
-                        break
+                    n = sum(1 for e in fr.locator("input:not([type=hidden]), select").all()[:40] if e.is_visible())
+                    khung.append((n, fr))
                 except Exception:
                     pass
-        print("   Các trang đang mở:", [pg.url for pg in self.ctx.pages][:6], "| khung:", [f.url for f in self.page.frames][:6])
+            khung.sort(key=lambda t: -t[0])
+            if khung and khung[0][0] >= 2:
+                self.top, self.page = trang, khung[0][1]
+                print("   Form Tra cứu GNT nằm trong khung:", self.page.url)
+                break
+            trang.wait_for_timeout(1000)
+        print("   Các trang đang mở:", [pg.url for pg in self.ctx.pages][:6], "| khung:", [f.url for f in (self.top or self.page).frames][:8])
         print("   Trang Tra cứu GNT:", self.page.url)
+
+    def dong_khung(self):
+        if getattr(self, "top", None):
+            self.page, self.top = self.top, None
 
     def tim_gnt(self, tu, den):
         """Điền khoảng ngày (+ captcha nếu có) rồi tra cứu. True: có bảng, False: 0 kết quả, None: không tra được."""
-        p = self.page
-        url = p.url
         for i in range(4):
             if i:
-                p.goto(url, wait_until="domcontentloaded", timeout=60000)
-                p.wait_for_timeout(2000)
+                self.dong_khung()
+                self.mo_tra_cuu_gnt()
+            p = self.page
             o1, o2 = None, None
             for a in ("Từ ngày", "Ngày nộp từ", "Ngày lập từ", "Từ"):
                 o1 = o1 or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
@@ -384,6 +393,7 @@ class Dvc:
     def tai_file_dong(self, idx, out_dir, prefix):
         """Bấm vào nút xem/tải trên dòng idx, bắt mọi file tải về (kể cả trong cửa sổ chi tiết)."""
         p = self.page
+        top = getattr(self, "top", None) or p  # đang làm trong khung lồng -> tải/bàn phím qua trang chứa
         saved = []
         row = p.locator(f"tr[data-hdrow='{idx}']").first
         if not row.count():
@@ -391,7 +401,7 @@ class Dvc:
             row = p.locator(f"tr[data-hdrow='{idx}']").first
         for el in row.locator("a, button, i[onclick], span[onclick]").all()[:4]:
             try:
-                with p.expect_download(timeout=6000) as d:
+                with top.expect_download(timeout=6000) as d:
                     el.click()
                 f = d.value
                 fp = os.path.join(out_dir, f"{prefix}_{f.suggested_filename}")
@@ -406,7 +416,7 @@ class Dvc:
                 has_text=re.compile(r"tải|download|\.xml|\.pdf|tệp|file", re.I))
             for c in cands.all()[:10]:
                 try:
-                    with p.expect_download(timeout=6000) as d:
+                    with top.expect_download(timeout=6000) as d:
                         c.click()
                     f = d.value
                     fp = os.path.join(out_dir, f"{prefix}_{f.suggested_filename}")
@@ -417,8 +427,8 @@ class Dvc:
                     pass
             # đóng chi tiết
             try:
-                p.keyboard.press("Escape")
-                if "tchs" not in p.url:
+                top.keyboard.press("Escape")
+                if top is p and "tchs" not in p.url:
                     p.go_back()
                 p.wait_for_timeout(800)
             except Exception:

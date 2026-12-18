@@ -569,7 +569,19 @@ def run(a, pwd):
                 bo_qua += 1
             else:
                 try:
-                    items = c.query(fam, kind, t1, t2, extra)
+                    for lan in range(3):  # cổng hay lỗi/chặn tạm thời -> tự thử lại 2 lần trước khi báo lỗi
+                        try:
+                            items = c.query(fam, kind, t1, t2, extra)
+                            break
+                        except (DungTai, LoiDangNhap):
+                            raise
+                        except Exception as e:
+                            if lan == 2:
+                                raise
+                            print(f"  {ten} {t1:%d/%m}-{t2:%d/%m}: lỗi {type(e).__name__} – thử lại lần {lan + 2} sau {10 * (lan + 1)}s")
+                            for _ in range(10 * (lan + 1)):
+                                kiem_tra()
+                                time.sleep(1)
                     cache[ck] = {"luc": f"{datetime.now():%Y-%m-%d}", "keys": [kstr(x) for x in items]}
                     json.dump(cache, open(cp, "w", encoding="utf-8"), indent=0)
                 except (DungTai, LoiDangNhap):

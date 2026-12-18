@@ -258,20 +258,31 @@ function quick(k){const n=new Date(),y=n.getFullYear(),m=n.getMonth(),q=Math.flo
   if(k=='namtruoc'){a=new Date(y-1,0,1);b=new Date(y-1,11,31)}
   if(k=='tatca'){$('#locNgay').checked=false;return reloadCur()}
   $('#locNgay').checked=true;$('#ky').value='';$('#nam').value=a.getFullYear();
-  $('#tu').value=iso(a);$('#den').value=iso(b);reloadCur()}
+  $('#tu').value=iso(a);$('#den').value=iso(b);dongBoKy();nhoKy();reloadCur()}
 $$('[data-q]').forEach(b=>b.onclick=()=>quick(b.dataset.q));
-$('#locNgay').onchange=reloadCur; $('#tu').onchange=$('#den').onchange=()=>$('#locNgay').checked&&reloadCur();
-quick('thang');
-function kyChange(){const k=$('#ky').value,y=+$('#nam').value||new Date().getFullYear();if(!k)return;let a,b;
+$('#locNgay').onchange=()=>{nhoKy();reloadCur()}; $('#tu').onchange=$('#den').onchange=()=>{dongBoKy();nhoKy();$('#locNgay').checked&&reloadCur()};
+{let s=null;try{s=JSON.parse(localStorage.ky||'null')}catch(e){}
+ if(s&&s.tu&&s.den){$('#tu').value=s.tu;$('#den').value=s.den;$('#locNgay').checked=s.loc!==false;dongBoKy()}else quick('thang')}
+function kyChange(e){const k=$('#ky').value,y=+$('#nam').value||new Date().getFullYear();let a,b;
+  if(!k){if(!e||e.target.id!='nam'||!$('#tu').value)return;  // đổi Năm khi chưa chọn kỳ -> dời Từ/Đến ngày sang năm đó
+    const t=$('#tu').value,d=$('#den').value,dy=y-+t.slice(0,4),sh=s=>{const n=new Date(+s.slice(0,4)+dy,+s.slice(5,7)-1,+s.slice(8,10));
+      if(n.getMonth()!=+s.slice(5,7)-1)n.setDate(0);return n};a=sh(t);b=sh(d||t);
+    const hom=new Date();if(b>hom&&a<=hom&&d.slice(5)=='12-31'&&y==hom.getFullYear())b=hom}
   if(k[0]=='t'){const m=+k.slice(1)-1;a=new Date(y,m,1);b=new Date(y,m+1,0)}
   if(k[0]=='q'){const q=+k.slice(1)-1;a=new Date(y,q*3,1);b=new Date(y,q*3+3,0)}
   if(k=='n'){a=new Date(y,0,1);b=new Date(y,11,31)}
-  $('#tu').value=iso(a);$('#den').value=iso(b);$('#locNgay').checked=true;reloadCur()}
+  $('#tu').value=iso(a);$('#den').value=iso(b);$('#locNgay').checked=true;nhoKy();reloadCur()}
+/* tự nhận kỳ từ Từ/Đến ngày + nhớ kỳ đã chọn cho lần mở sau */
+function dongBoKy(){const t=$('#tu').value,d=$('#den').value;if(!t||!d)return;const y=+t.slice(0,4);$('#nam').value=y;
+  const ky=[...Array(12)].map((_,m)=>['t'+(m+1),iso(new Date(y,m,1)),iso(new Date(y,m+1,0))])
+    .concat([0,1,2,3].map(q=>['q'+(q+1),iso(new Date(y,q*3,1)),iso(new Date(y,q*3+3,0))]),[['n',y+'-01-01',y+'-12-31']]);
+  const f=ky.find(x=>x[1]==t&&x[2]==d);$('#ky').value=f?f[0]:''}
+function nhoKy(){localStorage.ky=JSON.stringify({tu:$('#tu').value,den:$('#den').value,loc:$('#locNgay').checked})}
 $('#ky').onchange=kyChange;$('#nam').onchange=kyChange;
 
 /* ---------- tabs ---------- */
 const MOD={tai:['Tải dữ liệu',''],hd:['Hóa đơn','Tải hóa đơn'],bk:['Bảng kê hàng hóa',''],tk:['Tờ khai thuế','Tải tờ khai'],gnt:['Giấy nộp tiền','Tải giấy nộp tiền']};
-function showTab(t){CUR=t;$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));$('#modSel').value=t;
+function showTab(t){if(!MOD[t])t='tai';CUR=t;localStorage.mod=t;$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));$('#modSel').value=t;
   const [ten,nut]=MOD[t]||['',''];$('#ptTen').textContent=ten;const b=$('#ptTai');b.textContent=nut;b.classList.toggle('hide',!nut);
   b.onclick=()=>startJob(t=='hd'?[$('#hdLoai').value]:t=='tk'?['tokhai']:['gnt']);
   $$('section[data-p]').forEach(x=>x.classList.toggle('hide',x.dataset.p!=t));reloadCur()}
@@ -507,7 +518,7 @@ async function doUpd(){const r=await api('/api/update/install',{method:'POST'});
   $('#updBtn').disabled=true;const t=setInterval(async()=>{try{const s=await (await api('/api/update/status')).json();
     $('#updTxt').textContent=s.msg+(s.state=='download'?` ${s.pct}%`:'');
     if(s.state=='error'){clearInterval(t);$('#updBtn').disabled=false}}catch(e){clearInterval(t);$('#updTxt').textContent='Đang cài bản mới, ứng dụng sẽ tự mở lại...'}},700)}
-showTab('tai');loadCfg().then(()=>{poll();checkUpd(false);
+showTab(localStorage.mod||'tai');loadCfg().then(()=>{poll();checkUpd(false);
   if(CFG.version)$('.brand small').textContent='Phiên bản '+CFG.version;
   if(!CFG.accounts.length){openAcc();$('#accHint').classList.remove('hide')}});
 </script>

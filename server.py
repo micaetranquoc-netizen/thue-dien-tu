@@ -773,9 +773,10 @@ def gnt(mst):
         f = (r.get("_files") or [""])[0]
         dung.update(os.path.realpath(x) for x in r.get("_files") or [])
         tien = col(r, r"số tiền|tổng tiền|tiền nộp")
-        row = {"so_ct": col(r, r"số (gnt|chứng từ|tham chiếu)|mã (tham chiếu|giao dịch)|số giấy"),
+        row = {"so_ct": col(r, r"số giấy nộp tiền|số gnt") or col(r, r"số (chứng từ|tham chiếu)|mã (tham chiếu|giao dịch)"),
+               "so_tham_chieu": col(r, r"số tham chiếu|mã giao dịch"), "so_chung_tu": col(r, r"số chứng từ"),
                "ngay_nop": col(r, r"ngày (nộp|lập|gửi|chứng từ)|ngày"),
-               "noi_dung": col(r, r"nội dung|loại|tiểu mục|khoản"), "ngan_hang": col(r, r"ngân hàng|nh "),
+               "noi_dung": col(r, r"nội dung|tiểu mục|khoản nộp"), "ngan_hang": col(r, r"ngân hàng|nh "),
                "so_tien": _num(tien) if tien else None, "trang_thai": col(r, r"trạng thái|tình trạng"),
                "nguon": "Tra cứu GNT", "file": f, "ten_file": os.path.basename(f), "chi_tiet": " | ".join(raw)}
         if f and os.path.isfile(f):

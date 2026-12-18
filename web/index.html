@@ -458,7 +458,7 @@ function ctExcel(){const num=x=>{x=x.replace(/^\[[^\]]+\]\s*/,'').trim();const n
   const i=(CTDATA&&CTDATA.info)||{};xuatExcel(`To_khai_${(i.mau||'').replace(/\//g,'-')}_${(i.ky||'').replace(/\//g,'-')}`,
     [['a','Mã CT'],['b','Chỉ tiêu'],['c','Giá trị HHDV'],['d','Thuế GTGT']],rows)}
 async function loadGnt(){const rows=await fetchAll('gnt');
-  grid('gGnt',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'so_ct',t:'Số chứng từ'},{k:'ngay_nop',t:'Ngày nộp'},{k:'noi_dung',t:'Nội dung',w:280},
+  grid('gGnt',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'so_ct',t:'Số giấy nộp tiền'},{k:'so_tham_chieu',t:'Số tham chiếu/Mã GD'},{k:'so_chung_tu',t:'Số chứng từ'},{k:'ngay_nop',t:'Ngày nộp'},{k:'noi_dung',t:'Nội dung',w:280},
     {k:'ngan_hang',t:'Ngân hàng'},{k:'so_tien',t:'Số tiền',sum:1},{k:'trang_thai',t:'Trạng thái',opts:1},{k:'nguon',t:'Nguồn',opts:1},{k:'ten_file',t:'Tên file'},{k:'ngay_tai',t:'Ngày tải'},
     {k:'file',t:'File',nofilter:1,noexp:1,r:r=>fileLink(r.file)}],rows,'giay_nop_tien')}
 

@@ -41,6 +41,16 @@ class Dvc:
             self.pw.stop()
             raise RuntimeError(f"Không mở được Edge/Chrome: {last}")
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        self.hop_thoai = []  # nội dung các hộp alert() của trang (vd báo lỗi khoảng ngày)
+
+        def _dlg(dl):
+            self.hop_thoai.append(dl.message)
+            try:
+                dl.accept()
+            except Exception:
+                pass
+        self.ctx.on("page", lambda pg: pg.on("dialog", _dlg))
+        self.page.on("dialog", _dlg)
         # chỉ dùng 1 tab (trang báo lỗi nếu mở nhiều tab)
         for p in self.ctx.pages[1:]:
             p.close()
@@ -257,9 +267,9 @@ class Dvc:
                 self.mo_tra_cuu_gnt()
             p = self.page
             o1, o2 = None, None
-            for a in ("Từ ngày", "Ngày nộp từ", "Ngày lập từ", "Từ"):
+            for a in ("Ngày nộp thuế từ ngày", "từ ngày", "Từ ngày", "Ngày nộp từ", "Ngày lập từ"):
                 o1 = o1 or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
-            for a in ("Đến ngày", "đến ngày", "Đến"):
+            for a in ("Đến ngày", "đến ngày"):
                 o2 = o2 or self._hien(p.locator(f"xpath=//*[contains(normalize-space(text()),'{a}')]/following::input[1]"))
             if not (o1 and o2) or o1 == o2:
                 ds = [e for e in p.locator("input[placeholder*='dd' i], input[placeholder*='/'], input.datepicker, "
@@ -287,10 +297,19 @@ class Dvc:
             if not nut:
                 self.in_form()
                 return None
+            self.hop_thoai.clear()
             nut.click()
-            p.wait_for_timeout(4000)
+            p.wait_for_timeout(4500)
+            if self.hop_thoai:
+                print("   trang báo:", " | ".join(self.hop_thoai)[:200])
+                if re.search(r"không được quá|vượt quá|quá \d+ ngày|tối đa", " ".join(self.hop_thoai), re.I):
+                    raise QuaDai(" | ".join(self.hop_thoai)[:150])
             txt = p.inner_text("body")
-            if re.search(r"không có dữ liệu|không tìm thấy|tổng số bản ghi:?\s*0\b|0 bản ghi", txt, re.I) and not self.doc_bang():
+            m = re.search(r"Có\s*(\d+)\s*bản ghi", txt, re.I)
+            if m:
+                print(f"   Trang báo: có {m[1]} bản ghi")
+            if (m and m[1] == "0") or (re.search(r"không có dữ liệu|không tìm thấy|tổng số bản ghi:?\s*0\b", txt, re.I)
+                                      and not self.doc_bang()):
                 return False
             if self.doc_bang():
                 return True
@@ -383,7 +402,21 @@ class Dvc:
         }""")
 
     def trang_sau(self, so):
+        try:
+            m = re.search(r"Trang\s*(\d+)\s*/\s*(\d+)", self.page.inner_text("body"))
+        except Exception:
+            m = None
+        if m and so > int(m[2]):
+            return False
         nut = self.page.locator(f"xpath=//*[self::a or self::button or self::li][normalize-space(.)='{so}']")
+        if not nut.count() and m:  # ô "Đến trang" + nút Go
+            o = self._hien(self.page.locator("xpath=//*[contains(normalize-space(text()),'Đến trang')]/following::input[1]"))
+            if o:
+                o.fill(str(so))
+                go = self._hien(self.page.locator("xpath=//*[contains(normalize-space(text()),'Đến trang')]/following::*[self::img or self::input[@type='button' or @type='image' or @type='submit'] or self::a or self::button][1]"))
+                (go.click() if go else o.press("Enter"))
+                self.page.wait_for_timeout(3000)
+                return True
         if not nut.count():
             return False
         nut.last.click()
@@ -449,7 +482,15 @@ def tai_gnt(d, doan, out, loi_doan):
         return
     d.in_form()
     from datetime import datetime, timedelta
-    viec, tat_ca, vi, cot = list(doan), [], -1, False
+    # trang GNT cho tra khoảng dài -> gộp theo năm (nếu trang báo quá dài sẽ tự chia nhỏ)
+    t1 = datetime.strptime(doan[0][0], "%d/%m/%Y")
+    t2 = datetime.strptime(doan[-1][1], "%d/%m/%Y")
+    nam = []
+    while t1 <= t2:
+        e = min(t2, datetime(t1.year, 12, 31))
+        nam.append((t1.strftime("%d/%m/%Y"), e.strftime("%d/%m/%Y")))
+        t1 = e + timedelta(days=1)
+    viec, tat_ca, vi, cot = nam, [], -1, False
     while vi + 1 < len(viec):
         vi += 1
         tu, den = viec[vi]
@@ -488,10 +529,13 @@ def tai_gnt(d, doan, out, loi_doan):
             if rows and not cot:
                 print("   Cột:", [k for k in rows[0] if not k.startswith("_")])
                 cot = True
+            k_gnt = next((k for k in (rows[0] if rows else {}) if re.search(r"số giấy nộp tiền|số gnt", k, re.I)), None)
+            if k_gnt:  # bỏ dòng chi tiết (HSKT) không có số giấy nộp tiền
+                rows = [r for r in rows if r.get(k_gnt)]
             for r in rows:
                 kiem_tra()
                 print("   -", " | ".join(x for x in r.get("_raw", []) if x)[:160])
-                so = next((v for k, v in r.items() if not k.startswith("_") and re.search(r"số (gnt|chứng từ|tham chiếu)|mã (tham chiếu|giao dịch)", k, re.I) and v), "")
+                so = (r.get(k_gnt) if k_gnt else "") or next((v for k, v in r.items() if not k.startswith("_") and re.search(r"số (gnt|chứng từ|tham chiếu)|mã (tham chiếu|giao dịch)", k, re.I) and v), "")
                 r["_files"] = []
                 if r.get("_links"):
                     r["_files"] = d.tai_file_dong(r["_row"], out, re.sub(r"[^\w.-]", "_", so or f"gnt_{tu.replace('/', '')}_{r['_row']}"))

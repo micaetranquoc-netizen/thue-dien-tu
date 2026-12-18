@@ -208,13 +208,35 @@ class Dvc:
         nut = self._hien(p.get_by_text("Tra cứu GNT", exact=True)) or self._hien(p.get_by_text(re.compile("Tra cứu GNT", re.I)))
         if not nut:
             raise RuntimeError("không thấy mục 'Tra cứu GNT' (Dịch vụ khác > Nộp thuế)")
-        so_trang = len(self.ctx.pages)
+        cu = set(self.ctx.pages)
         nut.click()
         p.wait_for_timeout(4000)
-        if len(self.ctx.pages) > so_trang:  # mở ở tab mới
-            self.page = self.ctx.pages[-1]
+        web = lambda pg: (pg.url or "").startswith("http")
+        for pg in list(self.ctx.pages):  # đóng hộp hỏi quyền / trang nội bộ của Edge
+            if pg not in cu and not web(pg):
+                try:
+                    pg.close()
+                except Exception:
+                    pass
+        moi = [pg for pg in self.ctx.pages if pg not in cu and web(pg)]
+        if moi:  # mở ở tab mới
+            self.page = moi[-1]
             self.page.wait_for_load_state("domcontentloaded")
             self.page.wait_for_timeout(2500)
+        elif not web(self.page):
+            self.page = next((pg for pg in reversed(self.ctx.pages) if web(pg)), p)
+        # form nằm trong khung lồng (iframe) -> mở thẳng trang của khung đó
+        if not self._hien(self.page.locator("input:not([type=hidden])")):
+            for fr in self.page.frames[1:]:
+                try:
+                    if fr.url.startswith("http") and fr.locator("input:not([type=hidden])").count():
+                        print("   (form Tra cứu GNT nằm trong khung:", fr.url, ")")
+                        self.page.goto(fr.url, wait_until="domcontentloaded", timeout=60000)
+                        self.page.wait_for_timeout(2500)
+                        break
+                except Exception:
+                    pass
+        print("   Các trang đang mở:", [pg.url for pg in self.ctx.pages][:6], "| khung:", [f.url for f in self.page.frames][:6])
         print("   Trang Tra cứu GNT:", self.page.url)
 
     def tim_gnt(self, tu, den):
@@ -441,7 +463,12 @@ def tai_gnt(d, doan, out, loi_doan):
         if co is None:
             loi_doan.append(f"GNT {tu}-{den}")
             print("   ⚠ không tra được đoạn này")
+            hong = locals().get("hong", 0) + 1
+            if hong >= 2 and not tat_ca:  # trang không có form tra cứu -> dừng, khỏi thử hết các đoạn
+                print("   ⚠ Không thấy form Tra cứu GNT – dừng phần GNT. Gửi nhật ký này cho hỗ trợ.")
+                break
             continue
+        hong = 0
         if not co:
             print("   0 giấy nộp tiền")
             continue

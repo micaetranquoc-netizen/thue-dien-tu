@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.8.7"
+VERSION = "1.8.8"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -347,7 +347,7 @@ def worker(d):
                                               profile=os.path.join(DATA, "profiles_dvc", mst)),
                                     get_pw("etax", a["etax_user"]))
                     if kt and kt.get("loi_doan"):
-                        loi.append(f"{mst} tờ khai: chưa tra được {len(kt['loi_doan'])} đoạn ngày "
+                        loi.append(f"{mst} tờ khai/GNT: chưa tra được {len(kt['loi_doan'])} đoạn ngày "
                                    f"({', '.join(kt['loi_doan'][:3])}{'…' if len(kt['loi_doan']) > 3 else ''})")
                 except DungTai:
                     raise

@@ -238,7 +238,7 @@ class Dvc:
         # Tra cứu GNT là trang thuế điện tử (etaxnnt) nằm trong khung lồng -> làm việc trong khung đó
         self.top = None
         trang = self.page
-        for _ in range(30):
+        for _ in range(60):
             khung = []
             for fr in trang.frames[1:]:
                 try:
@@ -251,6 +251,19 @@ class Dvc:
                 self.top, self.page = trang, khung[0][1]
                 print("   Form Tra cứu GNT nằm trong khung:", self.page.url)
                 break
+            if _ in (20, 40):  # khung thuế điện tử chưa hiện form -> in nội dung + bấm lại
+                for fr in trang.frames[1:]:
+                    try:
+                        print("   nội dung khung", fr.url[:60], ":", re.sub(r"\s+", " ", fr.inner_text("body"))[:300])
+                    except Exception:
+                        pass
+                try:
+                    b = self._hien(trang.get_by_text("Tra cứu GNT", exact=True))
+                    if b:
+                        print("   bấm lại 'Tra cứu GNT'")
+                        b.click()
+                except Exception:
+                    pass
             trang.wait_for_timeout(1000)
         print("   Các trang đang mở:", [pg.url for pg in self.ctx.pages][:6], "| khung:", [f.url for f in (self.top or self.page).frames][:8])
         print("   Trang Tra cứu GNT:", self.page.url)
@@ -291,7 +304,8 @@ class Dvc:
                                        "input[class*='date' i], input[type=date]").all() if e.is_visible()]
             if len(ds) < 2:
                 self.in_form()
-                return None
+                print(f"   chưa thấy ô ngày (lần {i + 1}) – mở lại trang Tra cứu GNT")
+                continue
             cap_ngay = [(ds[j], ds[j + 1]) for j in range(0, len(ds) - 1, 2)]
             nut = self._hien(p.get_by_role("button", name=re.compile(r"Tra cứu|Tìm kiếm", re.I))) or \
                 self._hien(p.locator("input[type=submit], input[type=button][value*='Tra' i], a.btn:has-text('Tra cứu')"))

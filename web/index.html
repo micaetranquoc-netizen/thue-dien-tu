@@ -164,7 +164,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <select id="hdBulk"><option value="">Với HĐ đã tích…</option><option>Đã duyệt</option><option>Chưa duyệt</option><option>Không duyệt</option><option value="dv1">Đánh dấu HĐ DV</option><option value="dv0">Bỏ HĐ DV</option><option value="pdf">Tạo PDF (bản thể hiện)</option></select>
       <button class="btn" onclick="bulkHd()">Áp dụng</button>
       <button class="btn g" onclick="exportGrid('hd')">Xuất Excel</button>
-      <button class="btn" onclick="loadHd()">↻</button></div>
+      <button class="btn" onclick="xoaCache();loadHd()">↻</button></div>
     <div id="gHd"></div>
   </section>
 
@@ -175,7 +175,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="bkGop" onchange="loadBk()"> Tổng theo mã hàng</label>
       <span class="sp"></span>
       <button class="btn g" onclick="exportGrid('bk')">Xuất Excel</button>
-      <button class="btn" onclick="loadBk()">↻</button></div>
+      <button class="btn" onclick="xoaCache();loadBk()">↻</button></div>
     <div id="gBk"></div>
   </section>
 
@@ -186,7 +186,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <span class="sp"></span>
       <button class="btn g" onclick="exportGrid('tk')">Xuất Excel tổng hợp</button>
       <button class="btn" onclick="openSub('to_khai/tokhai')">📁</button>
-      <button class="btn" onclick="loadTk()">↻</button></div>
+      <button class="btn" onclick="xoaCache();loadTk()">↻</button></div>
     <div id="gTk"></div>
   </section>
 
@@ -197,7 +197,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <span class="sp"></span>
       <button class="btn g" onclick="exportGrid('gnt')">Xuất Excel</button>
       <button class="btn" onclick="openSub('to_khai/gnt')">📁</button>
-      <button class="btn" onclick="loadGnt()">↻</button></div>
+      <button class="btn" onclick="xoaCache();loadGnt()">↻</button></div>
     <div id="gGnt"></div>
   </section>
 </main>
@@ -354,7 +354,7 @@ async function exportGrid(k){const id={hd:'gHd',bk:'gBk',tk:'gTk',gnt:'gGnt'}[k]
   xuatExcel(st.title,cols,rows,cc.filter(c=>c.sum).map(c=>c.k))}
 async function pdfHd(ps,open){toast(`Đang tạo ${ps.length} PDF…`);
   const r=await (await api('/api/inv/pdf',{method:'POST',body:{paths:ps.map(decodeURIComponent),open}})).json();
-  toast(`Đã tạo ${r.ok} PDF`+(r.loi&&r.loi.length?` – lỗi ${r.loi.length}: ${r.loi[0]}`:''));if(r.ok)loadHd()}
+  xoaCache();toast(`Đã tạo ${r.ok} PDF`+(r.loi&&r.loi.length?` – lỗi ${r.loi.length}: ${r.loi[0]}`:''));if(r.ok)loadHd()}
 function xemHd(p){$('#hdFrame').src='/api/inv/view?path='+p;$('#hdXemPdf').onclick=()=>pdfHd([p],1);$('#mHd').classList.add('on')}
 const moUrl=u=>api('/api/openurl',{method:'POST',body:{url:u}});
 async function xuatExcel(title,cols,rows,sums){const r=await (await api('/api/export',{method:'POST',body:{title,cols,rows,sums:sums||[],save:true}})).json();
@@ -363,8 +363,10 @@ function toast(t){let e=$('#toast');if(!e){e=document.createElement('div');e.id=
   e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',6000)}
 const moFile=(p,folder)=>api('/api/openfile',{method:'POST',body:{path:p,folder}});
 const fileLink=(p,t='Tải')=>p?`<a href="#" title="Bấm: mở file · Chuột phải: mở thư mục chứa" onclick="moFile(decodeURIComponent('${encodeURIComponent(p)}'));return false" oncontextmenu="moFile(decodeURIComponent('${encodeURIComponent(p)}'),1);return false">${t}</a>`:'';
-async function fetchAll(kind,q=''){let out=[];for(const m of SEL){const r=await (await api(`/api/data/${kind}?mst=${m}${q}`)).json();
-  r.forEach(x=>{x.mst=m;x.cty=tenOf(m)});out=out.concat(r)}return out}
+let DCACHE={};const xoaCache=()=>{DCACHE={}};  // dữ liệu đã tải: đổi kỳ / lọc không phải gọi lại máy chủ
+async function fetchAll(kind,q=''){const ds=await Promise.all(SEL.map(async m=>{const u=`/api/data/${kind}?mst=${m}${q}`;
+    if(!DCACHE[u])DCACHE[u]=(await api(u)).json().catch(e=>{delete DCACHE[u];throw e});
+    const r=await DCACHE[u];return r.map(x=>({...x,mst:m,cty:tenOf(m)}))}));return [].concat(...ds)}
 const inRange=d=>{if(!$('#locNgay').checked||!d)return true;const s=d.length>10&&d[2]=='/'?d:d.slice(0,10);
   const v=s.includes('/')?s.split('/').reverse().join('-'):s;return v>=$('#tu').value&&v<=$('#den').value};
 const multi=()=>SEL.length>1;
@@ -391,7 +393,7 @@ async function loadHd(){const l=$('#hdLoai').value,goc=$('#hdGoc').checked;
       r:r=>r.file?`${fileLink(r.xml||r.file,'XML')} · <a href="#" onclick="pdfHd(['${encodeURIComponent(r.file)}'],1);return false">PDF</a> · <a href="#" onclick="xemHd('${encodeURIComponent(r.file)}');return false">Xem</a>`:'<span style="color:#aaa">chưa có XML</span>'},
     {k:'pdf',t:'PDF',hide:1,xt:'File PDF (bản thể hiện)',xl:r=>r.pdf?{text:'Mở PDF',url:r.pdf}:''}],rows,'hoa_don_'+l);
   $('#hdAll').onclick=e=>{e.stopPropagation();$$('#gHd .hdc').forEach(c=>c.checked=e.target.checked)}}
-async function saveNote(mst,keys,data){await api('/api/note',{method:'POST',body:{mst,keys,...data}});
+async function saveNote(mst,keys,data){await api('/api/note',{method:'POST',body:{mst,keys,...data}});xoaCache();
   GRIDS.gHd.all.forEach(r=>{if(r.mst==mst&&keys.includes(r.key))Object.assign(r,data)})}
 $('#gHd').addEventListener('change',e=>{const t=e.target;if(!t.classList.contains('ed'))return;
   const v=t.type=='checkbox'?t.checked:t.value;saveNote(t.dataset.mst,[t.dataset.key],{[t.dataset.f]:v})});
@@ -490,7 +492,7 @@ async function poll(){clearTimeout(POLL);const j=await (await api('/api/job?sinc
   if(!j.question&&!j.running)$('#mAsk').classList.remove('on');
   $('#jobbar').style.display=j.running&&CUR!='tai'?'block':'none';$('#jobbar').textContent='⏳ '+(j.pct||0).toFixed(0)+'% · '+j.status+(j.buoc?' · '+j.buoc:'');
   if(j.question&&!$('#mAsk').classList.contains('on')){if(j.question.startsWith('CAPTCHA_SVG:')){$('#askTxt').innerHTML='Nhập mã captcha trong hình (chỉ cần vài lần, sau đó ứng dụng tự học):<div style="background:#fff;border:1px solid #ccc;margin-top:8px;display:inline-block">'+j.question.slice(12).replace(/<script/gi,'')+'</div>'}else $('#askTxt').textContent=j.question;$('#askIn').value='';$('#mAsk').classList.add('on');$('#askIn').focus()}
-  if(j.running)POLL=setTimeout(poll,800);else{reloadCur();if(WAS&&j.status)alert('Tải xong: '+j.status+'\nBấm "Hiện nhật ký" ở tab "Tải dữ liệu" để xem chi tiết.')}WAS=j.running}
+  if(j.running)POLL=setTimeout(poll,800);else{if(WAS)xoaCache();reloadCur();if(WAS&&j.status)alert('Tải xong: '+j.status+'\nBấm "Hiện nhật ký" ở tab "Tải dữ liệu" để xem chi tiết.')}WAS=j.running}
 let WAS=false;
 function togLog(){const l=$('#log');l.classList.toggle('an');$('#btnLog').textContent=l.classList.contains('an')?'📜 Hiện nhật ký':'📜 Ẩn nhật ký';l.scrollTop=l.scrollHeight}
 async function sendAns(){await api('/api/answer',{method:'POST',body:{text:$('#askIn').value}});closeM('mAsk')}

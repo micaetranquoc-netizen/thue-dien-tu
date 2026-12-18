@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.9.4"
+VERSION = "1.9.5"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -403,6 +403,33 @@ NCC = {"0100109106": ("Viettel", "https://vinvoice.viettel.vn/utilities/invoice-
        "0101360697": ("BKAV", "https://van.ehoadon.vn/TCHD"), "0101248141": ("FPT", ""),
        "0105987432": ("SoftDreams (EasyInvoice)", "")}
 _META = {}
+_META_BAN = [False]  # có thay đổi chưa ghi đĩa
+
+
+def _meta_file():
+    return os.path.join(out_dir(), "_cache_meta.json")
+
+
+def _meta_load():
+    if _META:
+        return
+    try:
+        for zp, (mt, m) in json.load(open(_meta_file(), encoding="utf-8")).items():
+            _META[zp] = (mt, m)
+    except Exception:
+        pass
+    _META.setdefault("__", (0, {}))
+
+
+def _meta_save():
+    if _META_BAN[0]:
+        try:
+            tmp = _meta_file() + ".tmp"
+            json.dump({z: v for z, v in _META.items() if z != "__"}, open(tmp, "w", encoding="utf-8"), ensure_ascii=False)
+            os.replace(tmp, _meta_file())
+            _META_BAN[0] = False
+        except Exception:
+            pass
 
 
 def xml_meta(zp):
@@ -411,8 +438,10 @@ def xml_meta(zp):
         mt = os.path.getmtime(zp)
     except OSError:
         return {}
+    _meta_load()
     if _META.get(zp, (None,))[0] == mt:
         return _META[zp][1]
+    _META_BAN[0] = True
     m = {}
     try:
         xs = _xml_texts(zp)
@@ -551,10 +580,35 @@ def _lien_quan(r, x):
     r["lq_note"] = f"{ten} HĐ {r['hd_goc']}".strip() + (f" – KHÁC KỲ (gốc T{ng[5:7]}/{ng[:4]})" if khac else "")
 
 
+_INV = {}
+
+
+def _mt(*ps):
+    t = []
+    for p in ps:
+        try:
+            t.append(os.path.getmtime(p))
+        except OSError:
+            t.append(0)
+    return tuple(t)
+
+
 def invoices(mst, loai):
     p = os.path.join(out_dir(), mst, "hoa_don", f"danh_sach_{loai}.json")
     if not os.path.exists(p):
         return []
+    d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}")
+    khoa = (mst, loai, out_dir())
+    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"))  # đổi file/ghi chú/thư mục -> đọc lại
+    if _INV.get(khoa, (None,))[0] == dau:
+        return _INV[khoa][1]
+    rows = _invoices(mst, loai, p)
+    _meta_save()
+    _INV[khoa] = (dau, rows)
+    return rows
+
+
+def _invoices(mst, loai, p):
     xml_dir = os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}")
     notes = _notes(mst)
     rows = []
@@ -855,6 +909,9 @@ def api_tokhai_ct():
     return jsonify(info={}, ct={})
 
 
+_BK = {}
+
+
 @app.get("/api/data/<kind>")
 def api_data(kind):
     mst = request.args["mst"]
@@ -867,7 +924,12 @@ def api_data(kind):
     if kind == "bangke":
         from bang_ke import doc_thu_muc
         d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{request.args.get('loai', 'mua')}")
-        return jsonify(doc_thu_muc(d) if os.path.isdir(d) else [])
+        if not os.path.isdir(d):
+            return jsonify([])
+        dau = tuple(sorted((e.name, e.stat().st_mtime) for e in os.scandir(d) if e.is_file()))
+        if _BK.get(d, (None,))[0] != dau:
+            _BK[d] = (dau, doc_thu_muc(d))
+        return jsonify(_BK[d][1])
     abort(404)
 
 

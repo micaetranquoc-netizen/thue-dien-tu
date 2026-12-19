@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "1.9.7"
+VERSION = "1.9.8"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -439,7 +439,7 @@ def xml_meta(zp):
     except OSError:
         return {}
     _meta_load()
-    if _META.get(zp, (None,))[0] == mt:
+    if _META.get(zp, (None,))[0] == mt and _META[zp][1].get("_v") == 2:
         return _META[zp][1]
     _META_BAN[0] = True
     m = {}
@@ -502,6 +502,7 @@ def xml_meta(zp):
                 m["ht"] = "HĐ hỗ trợ – không thu tiền" if re.search(r"hỗ trợ|ho tro|tài trợ|tai tro", txt) else "Không thu tiền"
             elif re.search(r"hàng hỗ trợ|hang ho tro|hỗ trợ bán hàng|ho tro ban hang|hỗ trợ không|tài trợ|biếu tặng|bieu tang", txt):
                 m["ht"] = "HĐ hỗ trợ"
+            m["httt"] = _first(r, "HTTToan")
             nlap = _first(r, "NLap")
             if re.match(r"\d{4}-\d{2}-\d{2}", nlap or ""):
                 m["nlap"] = nlap[:10]
@@ -511,6 +512,7 @@ def xml_meta(zp):
                 m["xml_mst_mua"] = _first(nm, "MST")
     except Exception:
         pass
+    m["_v"] = 2
     _META[zp] = (mt, m)
     return m
 
@@ -912,6 +914,136 @@ def api_tokhai_ct():
 _BK = {}
 
 
+def _d(s):
+    """'dd/mm/yyyy…' hoặc 'yyyy-mm-dd…' -> 'yyyy-mm-dd' ('' nếu không đọc được)."""
+    s = str(s or "")
+    m = re.search(r"(\d{2})/(\d{2})/(\d{4})", s)
+    if m:
+        return f"{m[3]}-{m[2]}-{m[1]}"
+    m = re.match(r"\d{4}-\d{2}-\d{2}", s)
+    return m[0] if m else ""
+
+
+def _ky_tk(r):
+    """Kỳ của tờ khai -> ('M'|'Q', năm, số tháng/quý) hoặc None."""
+    s = str(r.get("ky") or "")
+    kk = (r.get("kieu_ky") or "").upper()
+    m = re.search(r"(?:Q|Quý\s*)?(\d{1,2})\s*/\s*(\d{4})", s, re.I)
+    if not m:
+        return None
+    q = kk == "Q" or re.search(r"Q|quý", s, re.I)
+    return ("Q" if q else "M", int(m[2]), int(m[1]))
+
+
+def _thang_ky(k):
+    """Kỳ -> (từ yyyy-mm-dd, đến yyyy-mm-dd, nhãn)."""
+    import calendar
+    loai, y, n = k
+    m1, m2 = (n, n) if loai == "M" else (3 * n - 2, 3 * n)
+    return (f"{y}-{m1:02d}-01", f"{y}-{m2:02d}-{calendar.monthrange(y, m2)[1]:02d}",
+            f"{'Tháng' if loai == 'M' else 'Quý'} {n}/{y}")
+
+
+_HUY = ("Bị thay thế", "Đã hủy")  # không tính vào tổng (đã có HĐ thay thế / đã hủy)
+
+
+def _tk_gtgt(mst):
+    """Tờ khai 01/GTGT đã đọc được chỉ tiêu, mỗi kỳ lấy bản mới nhất."""
+    tk = {}
+    for r in to_khai(mst):
+        if not re.search(r"01/GTGT|842", str(r.get("to_khai") or "")) or r.get("ct24") is None and r.get("ct35") is None:
+            continue
+        k = _ky_tk(r)
+        if not k:
+            continue
+        cu = tk.get(k)
+        if not cu or (str(r.get("ngay_lap") or ""), str(r.get("lan") or "")) > (str(cu.get("ngay_lap") or ""), str(cu.get("lan") or "")):
+            tk[k] = r
+    return tk
+
+
+def tong_quan(mst, tu, den):
+    mua = [r for r in invoices(mst, "mua") if r.get("trang_thai") not in _HUY]
+    ban = [r for r in invoices(mst, "ban") if r.get("trang_thai") not in _HUY]
+    tk = _tk_gtgt(mst)
+    gnts = gnt(mst)
+    # kỳ: theo tờ khai (tháng/quý); chưa có tờ khai -> theo tháng
+    kieu = "Q" if any(k[0] == "Q" for k in tk) else "M"
+    y1, m1, y2, m2 = int(tu[:4]), int(tu[5:7]), int(den[:4]), int(den[5:7])
+    ds_ky, y, m = [], y1, m1
+    while (y, m) <= (y2, m2):
+        k = ("Q", y, (m - 1) // 3 + 1) if kieu == "Q" else ("M", y, m)
+        if k not in ds_ky:
+            ds_ky.append(k)
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    num = lambda v: v if isinstance(v, (int, float)) else (_num(v) or 0)
+    rows = []
+    for k in ds_ky:
+        a, b, nhan = _thang_ky(k)
+        trong = lambda r: a <= _d(r.get("ngay")) <= b
+        hm, hb = [r for r in mua if trong(r)], [r for r in ban if trong(r)]
+        t = tk.get(k) or {}
+        g = [r for r in gnts if a <= _d(r.get("ngay_nop")) <= b]
+        row = {"ky": nhan, "tu": a, "den": b, "so_mua": len(hm), "so_ban": len(hb),
+               "hd_23": sum(num(r.get("chua_thue")) for r in hm), "hd_24": sum(num(r.get("thue")) for r in hm),
+               "hd_34": sum(num(r.get("chua_thue")) for r in hb), "hd_35": sum(num(r.get("thue")) for r in hb),
+               "co_tk": bool(t), "tk_ten": t.get("to_khai", ""), "tk_lan": t.get("lan", ""),
+               "gnt_nop": sum(num(r.get("so_tien")) for r in g), "so_gnt": len(g)}
+        for c in ("23", "24", "34", "35", "40", "43"):
+            row[f"tk_{c}"] = t.get(f"ct{c}")
+        for c in ("23", "24", "34", "35"):
+            row[f"lech_{c}"] = (row[f"hd_{c}"] - row[f"tk_{c}"]) if row[f"tk_{c}"] is not None else None
+        row["phai_nop"] = row["tk_40"] if row["tk_40"] is not None else max(row["hd_35"] - row["hd_24"], 0)
+        rows.append(row)
+    return rows
+
+
+def canh_bao(mst, tu, den):
+    tk = _tk_gtgt(mst)
+    da_kk = {}
+    for k in tk:
+        a, b, nhan = _thang_ky(k)
+        da_kk[(a, b)] = nhan
+    ky_cua = lambda d: next((n for (a, b), n in da_kk.items() if a <= d <= b), "")
+    out = []
+    for loai in ("mua", "ban"):
+        for r in invoices(mst, loai):
+            d = _d(r.get("ngay"))
+            if not (tu <= d <= den):
+                continue
+            hd = {"loai": "Mua vào" if loai == "mua" else "Bán ra", "ngay": d, "ky_hieu": r.get("ky_hieu"), "so": r.get("so"),
+                  "mst_dt": r.get("mst_ban") if loai == "mua" else r.get("mst_mua"),
+                  "ten_dt": r.get("ten_ban") if loai == "mua" else r.get("ten_mua"),
+                  "tong": r.get("tong"), "file": r.get("file", ""), "key": r.get("key")}
+            tt = r.get("trang_thai") or ""
+            if tt in ("Bị thay thế", "Bị điều chỉnh", "Đã hủy"):
+                kk = ky_cua(d)
+                out.append({**hd, "muc": "cao" if kk else "tb", "nhom": f"HĐ {tt.lower()}",
+                            "mo_ta": (f"Đã kê khai ở tờ khai {kk} nhưng HĐ nay {tt.lower()} – xem lại/khai bổ sung" if kk
+                                      else f"HĐ {tt.lower()} – không kê khai / kê khai theo HĐ thay thế, điều chỉnh")})
+            tong = r.get("tong") if isinstance(r.get("tong"), (int, float)) else (_num(r.get("tong")) or 0)
+            httt = (r.get("httt") or "").strip()
+            if loai == "mua" and tong >= 5_000_000 and httt and tt not in ("Bị thay thế", "Đã hủy") and \
+                    re.search(r"tiền mặt|\bTM\b", httt, re.I) and not re.search(r"chuyển khoản|\bCK\b|ngân hàng|thẻ", httt, re.I):
+                out.append({**hd, "muc": "cao", "nhom": "Tiền mặt ≥ 5 triệu",
+                            "mo_ta": f"HĐ {tong:,.0f}đ ghi thanh toán '{httt}' – từ 5 triệu phải thanh toán không dùng tiền mặt mới được khấu trừ".replace(",", ".")})
+            if loai == "mua" and not r.get("file") and r.get("trang_thai") not in _HUY:
+                out.append({**hd, "muc": "thap", "nhom": "Chưa có XML", "mo_ta": "Chưa tải được file XML – chưa kiểm tra được nội dung"})
+            if loai == "mua" and r.get("khac_ky"):
+                out.append({**hd, "muc": "tb", "nhom": "Thay thế/điều chỉnh khác kỳ", "mo_ta": r.get("lq_note") or ""})
+    # đối chiếu tờ khai
+    for row in tong_quan(mst, tu, den):
+        for c, ten in (("24", "thuế GTGT mua vào [24]"), ("35", "thuế GTGT bán ra [35]"), ("34", "doanh thu bán ra [34]")):
+            l = row.get(f"lech_{c}")
+            if l is not None and abs(l) >= 1000:
+                out.append({"loai": "Tờ khai", "ngay": row["tu"], "ky_hieu": row["ky"], "so": "", "mst_dt": "", "ten_dt": row.get("tk_ten", ""),
+                            "tong": l, "muc": "cao" if c != "24" else "tb", "nhom": "Lệch tờ khai",
+                            "mo_ta": f"{row['ky']}: {ten} trên HĐ {row['hd_' + c]:,.0f} ≠ tờ khai {row['tk_' + c]:,.0f} (lệch {l:,.0f})".replace(",", ".")})
+    thu = {"cao": 0, "tb": 1, "thap": 2}
+    out.sort(key=lambda x: (thu.get(x["muc"], 3), x["ngay"]))
+    return out
+
+
 @app.get("/api/data/<kind>")
 def api_data(kind):
     mst = request.args["mst"]
@@ -921,6 +1053,10 @@ def api_data(kind):
         return jsonify(to_khai(mst))
     if kind == "gnt":
         return jsonify(gnt(mst))
+    if kind == "tongquan":
+        return jsonify(tong_quan(mst, request.args["tu"], request.args["den"]))
+    if kind == "canhbao":
+        return jsonify(canh_bao(mst, request.args["tu"], request.args["den"]))
     if kind == "bangke":
         from bang_ke import doc_thu_muc
         d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{request.args.get('loai', 'mua')}")
@@ -1147,13 +1283,108 @@ def dvc_check():
         d.close()
 
 
+def _auto_den_han(au, now):
+    """Đã tới giờ tự tải chưa (chạy bù nếu lúc đó máy tắt)."""
+    from datetime import datetime, timedelta
+    if not au.get("bat"):
+        return False
+    try:
+        h, mi = (int(x) for x in (au.get("gio") or "07:30").split(":"))
+    except ValueError:
+        h, mi = 7, 30
+    moc = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+    if au.get("kieu") == "tuan":  # mốc gần nhất của thứ đã chọn (0 = thứ 2)
+        moc -= timedelta(days=(now.weekday() - int(au.get("thu", 0))) % 7)
+        if moc > now:
+            moc -= timedelta(days=7)
+    elif moc > now:
+        moc -= timedelta(days=1)
+    cuoi = au.get("cuoi") or ""
+    return cuoi < moc.strftime("%Y-%m-%d %H:%M")
+
+
+def auto_loop():
+    """Luồng nền: tới lịch thì tự tải cho tất cả MST (từ đầu tháng trước tới hôm nay)."""
+    from datetime import datetime, timedelta
+    time.sleep(60)  # chờ app mở xong
+    while True:
+        try:
+            c = load_cfg()
+            au = c.get("auto") or {}
+            now = datetime.now()
+            if not JOB.running and c.get("accounts") and _auto_den_han(au, now):
+                dau = (now.replace(day=1) - timedelta(days=1)).replace(day=1)
+                jobs = au.get("jobs") or ["mua", "ban"]
+                au["cuoi"] = now.strftime("%Y-%m-%d %H:%M")
+                c["auto"] = au
+                save_cfg(c)
+                JOB.running, JOB.log, JOB.status = True, [], "Tự tải định kỳ"
+                JOB.auto = now.strftime("%d/%m/%Y %H:%M")
+                worker({"msts": [a["mst"] for a in c["accounts"]], "jobs": jobs, "tu": dau.strftime("%d/%m/%Y"),
+                        "den": now.strftime("%d/%m/%Y"), "xml": True, "an": True, "hien": False, "thieu": True})
+                c = load_cfg()
+                c.setdefault("auto", {})["ket_qua"] = f"{JOB.auto}: {JOB.status}"
+                save_cfg(c)
+        except Exception:
+            traceback.print_exc(file=sys.__stderr__)
+        time.sleep(60)
+
+
+def khoi_dong_windows(bat):
+    """Bật/tắt chạy HDMAX (thu nhỏ) khi mở máy – ghi khóa Run của người dùng hiện tại."""
+    if os.name != "nt":
+        return False
+    import winreg
+    k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
+    try:
+        if bat:
+            exe = sys.executable if getattr(sys, "frozen", False) else f'"{sys.executable}" "{os.path.abspath(__file__)}"'
+            winreg.SetValueEx(k, "HDMAX", 0, winreg.REG_SZ, (f'"{exe}"' if getattr(sys, "frozen", False) else exe) + " --nen")
+        else:
+            try:
+                winreg.DeleteValue(k, "HDMAX")
+            except FileNotFoundError:
+                pass
+    finally:
+        winreg.CloseKey(k)
+    return True
+
+
+@app.get("/api/auto")
+def api_auto_get():
+    au = load_cfg().get("auto") or {}
+    return jsonify({"bat": False, "kieu": "ngay", "thu": 0, "gio": "07:30", "jobs": ["mua", "ban"], "khoi_dong": False, **au})
+
+
+@app.post("/api/auto")
+def api_auto_set():
+    d = request.json or {}
+    c = load_cfg()
+    au = c.get("auto") or {}
+    for f in ("bat", "kieu", "thu", "gio", "jobs", "khoi_dong"):
+        if f in d:
+            au[f] = d[f]
+    if d.get("bat") and not au.get("cuoi"):
+        au["cuoi"] = time.strftime("%Y-%m-%d %H:%M")  # bật lần đầu: chờ tới lịch kế tiếp
+    c["auto"] = au
+    save_cfg(c)
+    loi = ""
+    try:
+        khoi_dong_windows(bool(au.get("khoi_dong")))
+    except Exception as e:
+        loi = str(e)
+    return jsonify(ok=True, loi=loi)
+
+
 def main():
     threading.Thread(target=lambda: app.run(port=PORT, threaded=True), daemon=True).start()
+    threading.Thread(target=auto_loop, daemon=True).start()
     time.sleep(1)
     url = f"http://127.0.0.1:{PORT}/?v={VERSION}"
     try:
         import webview
-        webview.create_window(f"HDMAX {VERSION}", url, width=1400, height=860, maximized=True)
+        webview.create_window(f"HDMAX {VERSION}", url, width=1400, height=860, maximized="--nen" not in sys.argv,
+                              minimized="--nen" in sys.argv)
         webview.start()
     except ImportError:
         import webbrowser

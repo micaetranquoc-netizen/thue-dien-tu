@@ -406,12 +406,12 @@ class GdtClient:
                             self.token = t
                         self.in_spa()
                     else:
-                        time.sleep((2, 5, 10, 15, 20, 30)[att])
+                        time.sleep((5, 10, 15, 20, 30, 40)[att])
                         if att >= 1:
                             self.mo_tra_cuu()
                 else:
                     time.sleep(2 * (att + 1))
-            time.sleep(1.5)  # giãn nhịp giữa các trang
+            time.sleep(2.5)  # giãn nhịp giữa các trang
             if r.get("status") != 200:
                 raise RuntimeError(f"HTTP {r.get('status')} {r.get('err') or (r.get('body') or '')[:200]}")
             j = json.loads(r["body"])
@@ -427,8 +427,9 @@ class GdtClient:
         q = urllib.parse.urlencode({k: it.get(k) or "" for k in ("nbmst", "khhdon", "shdon", "khmshdon")})
         return f"{API}/{it.get('_pre', 'query')}/invoices/export-xml?{q}"
 
-    def export_xml_many(self, items, conc=4):
-        """Tải XML song song (conc luồng) trong trang. Trả list: bytes | None, và số lần bị 429."""
+    def export_xml_many(self, items, conc=4, gian=0):
+        """Tải XML song song (conc luồng, mỗi luồng nghỉ gian ms giữa 2 lần gọi).
+        Trả list bytes | None, số lần bị 429, list mã HTTP."""
         urls = [self._xml_url(it) for it in items]
         hs = [self._headers("Xuất xml") for _ in urls]
         self._trang()
@@ -439,6 +440,7 @@ class GdtClient:
                 async function w() {
                   while (i < a.urls.length) {
                     const k = i++;
+                    if (a.g) await new Promise(r => setTimeout(r, a.g));
                     try {
                       const r = await fetch(a.urls[k], {headers: a.hs[k], credentials: 'include',
                                                         signal: AbortSignal.timeout(90000)});
@@ -451,27 +453,38 @@ class GdtClient:
                 }
                 await Promise.all(Array.from({length: a.c}, w));
                 return res;
-            }""", {"urls": urls, "hs": hs, "c": conc})
+            }""", {"urls": urls, "hs": hs, "c": conc, "g": int(gian)})
         except Exception as e:
             print(f"  lỗi tải song song: {str(e)[:100]}")
-            return [None] * len(items), 0
-        out, n429 = [], 0
+            return [None] * len(items), 0, [0] * len(items)
+        out, n429, st = [], 0, []
         for r in res:
             data = base64.b64decode(r["b64"]) if r and r.get("b64") else b""
             out.append(data if data[:2] == b"PK" else None)
+            st.append((r or {}).get("status", 0))
             n429 += bool(r and r.get("status") == 429)
-        return out, n429
+        return out, n429, st
 
     def export_xml(self, it):
+        """Trả (bytes | None, mã HTTP cuối)."""
         q = urllib.parse.urlencode({k: it.get(k) or "" for k in ("nbmst", "khhdon", "shdon", "khmshdon")})
+        khac = 0
         for att in range(5):
+            kiem_tra()
             r = self.fetch(f"{API}/{it.get('_pre', 'query')}/invoices/export-xml?{q}", "Xuất xml", binary=True)
-            if r.get("status") == 200 and r.get("b64"):
+            st = r.get("status")
+            if st == 200 and r.get("b64"):
                 data = base64.b64decode(r["b64"])
                 if data[:2] == b"PK":
-                    return data
-            time.sleep((10, 20, 30, 45, 60)[att] if r.get("status") == 429 else 1.5 * (att + 1))
-        return None
+                    return data, 200
+            if st == 429:
+                time.sleep((10, 20, 30, 45, 60)[att])
+                continue
+            khac += 1
+            if khac >= 2:  # cổng trả lỗi cố định (vd HĐ không mã không có XML) -> khỏi thử tiếp
+                return None, st
+            time.sleep(2)
+        return None, st
 
 
 def ngay_vn(s):
@@ -590,7 +603,7 @@ def run(a, pwd):
                     print(f"  {ten} ({fam}{extra}) {t1:%d/%m}-{t2:%d/%m}: lỗi {type(e).__name__}: {str(e)[:300]}")
                     loi_tra.append(f"{ten} {t1:%d/%m}-{t2:%d/%m}")
                     continue
-                time.sleep(2)  # giãn nhịp để cổng không chặn 429
+                time.sleep(4)  # giãn nhịp để cổng không chặn 429
             for it in items:
                 gom.setdefault(key(it), it)
             dem += len(items)
@@ -629,14 +642,15 @@ def run(a, pwd):
         kq["xml_co_san"] = len(ds) - len(can)
         if can:
             print(f"Tải XML: {len(can)} hóa đơn cần tải ({kq['xml_co_san']} đã có)")
-        conc, t0, xong, con_lai = 3, time.time(), 0, []
+        conc, gian, ok_lien, t0, xong, con_lai = 2, 400, 0, time.time(), 0, []
         tien_do(w_q, f"Tải XML 0/{len(can)}")
         for i in range(0, len(can), 24):
             kiem_tra()
             tien_do(w_q + (1 - w_q) * 0.9 * xong / max(len(can), 1), f"Tải XML {xong}/{len(can)}")
             lo = can[i:i + 24]
-            datas, n429 = c.export_xml_many(lo, conc)
-            for it, data in zip(lo, datas):
+            datas, n429, sts = c.export_xml_many(lo, conc, gian)
+            for it, data, s in zip(lo, datas, sts):
+                it["_st"] = s
                 if data:
                     open(os.path.join(xml_dir, ten_f(it)), "wb").write(data)
                     kq["xml_moi"] += 1
@@ -645,25 +659,44 @@ def run(a, pwd):
             xong += len(lo)
             tg = max(time.time() - t0, 1)
             print(f"  [{xong}/{len(can)}] đã tải {kq['xml_moi']} XML · {conc} luồng · ~{kq['xml_moi'] * 60 / tg:.0f} HĐ/phút")
-            if n429:
-                conc = max(1, conc - 2)
-                print(f"  cổng báo quá tải ({n429} lần 429) -> giảm còn {conc} luồng, nghỉ 15s")
-                time.sleep(15)
-            elif conc < 5:
-                conc += 1
+            if n429:  # cổng chặn -> chậm lại: 1 luồng, giãn nhịp gấp đôi, nghỉ
+                conc, gian, ok_lien = 1, min(gian * 2, 6000), 0
+                nghi = 15 + min(n429, 20) * 2
+                print(f"  cổng báo quá tải ({n429} lần 429) -> 1 luồng, nghỉ {gian / 1000:.1f}s giữa các lần, chờ {nghi}s")
+                for _ in range(nghi):
+                    kiem_tra()
+                    time.sleep(1)
+            else:
+                ok_lien += 1
+                if ok_lien >= 2:  # 2 lô liền không bị chặn -> tăng tốc từ từ
+                    gian = max(300, int(gian * 0.7))
+                    conc = min(4, conc + 1)
+                    ok_lien = 0
         if con_lai:
-            print(f"Thử lại {len(con_lai)} XML chưa tải được (từng cái)...")
+            from collections import Counter
+            print(f"Thử lại {len(con_lai)} XML chưa tải được (từng cái, chậm để cổng không chặn)... mã lỗi: "
+                  + ", ".join(f"{k}×{v}" for k, v in Counter(it.get("_st") for it in con_lai).most_common()))
+            if len(con_lai) > 20:
+                for _ in range(30):
+                    kiem_tra()
+                    time.sleep(1)
+        loi_ma = {}
         for j, it in enumerate(con_lai, 1):
             kiem_tra()
             tien_do(w_q + (1 - w_q) * (0.9 + 0.1 * j / len(con_lai)), f"Tải lại XML {j}/{len(con_lai)}")
-            data = c.export_xml(it)
+            data, st = c.export_xml(it)
             if data:
                 open(os.path.join(xml_dir, ten_f(it)), "wb").write(data)
                 kq["xml_moi"] += 1
             else:
                 kq["xml_loi"] += 1
-                print(f"  không tải được XML {ten_f(it)}")
-            time.sleep(1)
+                nh = f"HTTP {st}" + (" (HĐ không mã)" if it.get("ttxly") == 6 else "")
+                loi_ma.setdefault(nh, []).append(ten_f(it))
+            time.sleep(1.5)
+        for nh, ds_f in loi_ma.items():  # gom lỗi, không in từng dòng
+            print(f"  không tải được {len(ds_f)} XML – {nh}: {', '.join(ds_f[:5])}{' …' if len(ds_f) > 5 else ''}")
+        if any("không mã" in nh for nh in loi_ma):
+            print("  (HĐ không mã: cổng thuế thường không có file XML gốc – xem chi tiết trên cổng hoặc lấy từ người bán)")
         bk = os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx")
         tien_do(0.99, "Lập bảng kê hàng hóa")
         if kq["xml_moi"] or not os.path.exists(bk) or not thieu:

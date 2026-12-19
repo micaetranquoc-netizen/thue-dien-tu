@@ -168,6 +168,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <span class="sp"></span>
       <select id="hdBulk"><option value="">Với HĐ đã tích…</option><option>Đã duyệt</option><option>Chưa duyệt</option><option>Không duyệt</option><option value="dv1">Đánh dấu HĐ DV</option><option value="dv0">Bỏ HĐ DV</option><option value="pdf">Tạo PDF (bản thể hiện)</option></select>
       <button class="btn" onclick="bulkHd()">Áp dụng</button>
+      <button class="btn b" onclick="openXuat()" title="Lưu XML / PDF hàng loạt, chia thư mục theo tháng">⬇ Tải XML/PDF hàng loạt</button>
       <button class="btn g" onclick="exportGrid('hd')">Xuất Excel</button>
       <button class="btn" onclick="xoaCache();loadHd()">↻</button></div>
     <div id="gHd"></div>
@@ -241,6 +242,21 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
   <div class="tool"><button class="btn g" onclick="saveAcc()">Lưu</button>
     <button class="btn" onclick="resetAccForm()">Làm mới</button><span class="sp"></span>
     <button class="btn" onclick="closeM('mAcc')">Đóng</button></div>
+</div></div>
+
+<!-- Modal xuất hàng loạt -->
+<div class="modal" id="mXuat"><div class="mbox" style="width:560px">
+  <h3>⬇ Tải XML / PDF hàng loạt</h3>
+  <p class="mut" style="margin-top:0" id="xuTom"></p>
+  <div class="chk" style="flex-direction:column;align-items:flex-start;gap:8px">
+    <label><input type="radio" name="xuPham" value="loc" checked> Tất cả HĐ đang hiện trên bảng (theo kỳ + bộ lọc)</label>
+    <label><input type="radio" name="xuPham" value="tich"> Chỉ các HĐ đã tích chọn</label>
+    <label><input type="checkbox" id="xuXml" checked> File XML</label>
+    <label><input type="checkbox" id="xuPdf" checked> File PDF</label>
+    <label style="margin-left:22px"><input type="checkbox" id="xuGoc" checked> Ưu tiên PDF gốc của nhà cung cấp (MISA… có mã tra cứu); không lấy được bản gốc thì dựng PDF từ XML</label>
+  </div>
+  <p class="mut">Lưu vào: <b>Thư mục lưu / MST / Xuat_hoa_don / Mua vao hoặc Ban ra / năm-tháng / XML, PDF</b>. Xong sẽ tự mở thư mục.</p>
+  <div class="tool"><span class="sp"></span><button class="btn g" onclick="chayXuat()">Bắt đầu</button><button class="btn" onclick="closeM('mXuat')">Đóng</button></div>
 </div></div>
 
 <!-- Modal tự động -->
@@ -540,6 +556,13 @@ async function loadCb(){const rows=await fetchAll('canhbao',rng());const n={cao:
   grid('gCb',[...(multi()?[{k:'mst',t:'MST'}]:[]),{k:'muc_t',t:'Mức',opts:1},{k:'nhom',t:'Loại cảnh báo',opts:1},{k:'loai',t:'Mua/Bán',opts:1},{k:'ngay_vn',t:'Ngày'},
     {k:'ky_hieu',t:'Ký hiệu / Kỳ'},{k:'so',t:'Số HĐ'},{k:'mst_dt',t:'MST đối tác'},{k:'ten_dt',t:'Đối tác',w:220},{k:'tong',t:'Số tiền'},
     {k:'mo_ta',t:'Chi tiết',w:420}],rows,'canh_bao_rui_ro')}
+/* ---------- xuất hàng loạt ---------- */
+function dsXuat(){const st=GRIDS.gHd;if(!st)return [];if(document.querySelector('[name=xuPham]:checked').value=='tich'){const ks=new Set($$('#gHd .hdc:checked').map(c=>c.dataset.key));return st.all.filter(r=>ks.has(r.key))}return st.view||[]}
+function tomXuat(){const r=dsXuat(),cx=r.filter(x=>x.file).length;$('#xuTom').innerHTML=`<b>${r.length}</b> hóa đơn ${$('#hdLoai').value=='mua'?'mua vào':'bán ra'} – ${cx} có XML${r.length-cx?`, <span style="color:#c62828">${r.length-cx} chưa có XML (bấm Tải hóa đơn trước)</span>`:''}.`}
+function openXuat(){if(SEL.length!=1)return alert('Chọn 1 MST');$$('[name=xuPham]').forEach(x=>x.onchange=tomXuat);tomXuat();$('#mXuat').classList.add('on')}
+async function chayXuat(){const r=dsXuat();if(!r.length)return alert('Không có hóa đơn nào');if(!$('#xuXml').checked&&!$('#xuPdf').checked)return alert('Chọn XML hoặc PDF');
+  const j=await api('/api/inv/xuat',{method:'POST',body:{mst:SEL[0],loai:$('#hdLoai').value,keys:r.map(x=>x.key),xml:$('#xuXml').checked,pdf:$('#xuPdf').checked,goc:$('#xuGoc').checked}});
+  if(!j.ok)return alert((await j.json()).error||'Không chạy được');closeM('mXuat');toast(`Đang xuất ${r.length} hóa đơn… (xem tiến độ ở mục Tải dữ liệu)`);WAS=true;poll()}
 /* ---------- tự động ---------- */
 async function openAuto(){const a=await (await api('/api/auto')).json();$('#auBat').checked=a.bat;$('#auKieu').value=a.kieu;$('#auThu').value=a.thu;$('#auGio').value=a.gio;
   $$('#auJobs input').forEach(i=>i.checked=a.jobs.includes(i.value));$('#auKd').checked=a.khoi_dong;

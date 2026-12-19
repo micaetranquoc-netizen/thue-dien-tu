@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -559,6 +559,110 @@ def api_inv_pdf():
     elif request.json.get("open") and ok:
         _mo(os.path.dirname(ok[0]))
     return jsonify(ok=len(ok), loi=[f"{os.path.basename(a)}: {c}" for a, b, c in kq if not b])
+
+
+def _tai_pdf_goc(r):
+    """Thử lấy PDF gốc từ nhà cung cấp HĐĐT. Trả bytes PDF hoặc None (không lấy được -> dùng bản dựng từ XML)."""
+    import urllib.request
+    ma, link, ncc = (r.get("ma_tc") or "").strip(), (r.get("link_tc") or "").strip(), (r.get("ncc") or "")
+    urls = []
+    if ma and "MISA" in ncc:
+        urls.append("https://www.meinvoice.vn/tra-cuu/DownloadHandler.ashx?Type=pdf&Code=" + urllib.parse.quote(ma))
+    if link and r.get("link_rieng") and re.search(r"\.pdf|download|getpdf|type=pdf", link, re.I):
+        urls.append(link)
+    for u in urls:
+        try:
+            q = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/120"})
+            data = urllib.request.urlopen(q, timeout=25).read(30_000_000)
+            if data[:4] == b"%PDF":
+                return data
+        except Exception:
+            pass
+    return None
+
+
+def xuat_hang_loat(d):
+    """Lưu XML / PDF của các HĐ đã chọn vào thư mục theo tháng: <MST>/Xuat_hoa_don/<Mua vao|Ban ra>/<yyyy-mm>/XML|PDF."""
+    import shutil
+    import urllib.parse  # noqa: F401 (dùng trong _tai_pdf_goc)
+    from dieu_khien import tien_do, kiem_tra, STOP
+    STOP.clear()
+    sys.stdout = sys.stderr = JOB
+    mst, loai = d["mst"], d.get("loai", "mua")
+    keys = set(d.get("keys") or [])
+    rows = [r for r in invoices(mst, loai) if r.get("key") in keys]
+    goc_dir = os.path.join(out_dir(), mst, "Xuat_hoa_don", "Mua vao" if loai == "mua" else "Ban ra")
+    dem = {"xml": 0, "pdf_goc": 0, "pdf_dung": 0, "thieu_xml": 0, "loi": 0}
+    ten = lambda r, ext: re.sub(r'[\\/:*?"<>|]', "_", f"{r.get('ngay', '')}_{r.get('ky_hieu', '')}_{r.get('so', '')}_"
+                                f"{r.get('mst_ban') if loai == 'mua' else (r.get('mst_mua') or 'NTD')}") + ext
+    try:
+        print(f"Xuất {len(rows)} hóa đơn {'mua vào' if loai == 'mua' else 'bán ra'} theo tháng -> {goc_dir}")
+        can_dung = []
+        for i, r in enumerate(rows, 1):
+            kiem_tra()
+            tien_do(0.8 * i / max(len(rows), 1), f"Xuất hóa đơn {i}/{len(rows)}")
+            thang = os.path.join(goc_dir, (r.get("ngay") or "khong-ngay")[:7])
+            f = r.get("file") or ""
+            if not f or not os.path.exists(f):
+                dem["thieu_xml"] += 1
+            if d.get("xml") and f and os.path.exists(f):
+                os.makedirs(os.path.join(thang, "XML"), exist_ok=True)
+                x = r.get("xml")
+                if x and os.path.exists(x):
+                    shutil.copy2(x, os.path.join(thang, "XML", ten(r, ".xml")))
+                else:
+                    shutil.copy2(f, os.path.join(thang, "XML", ten(r, ".zip")))
+                dem["xml"] += 1
+            if d.get("pdf"):
+                dich = os.path.join(thang, "PDF", ten(r, ".pdf"))
+                if os.path.exists(dich):
+                    continue
+                data = _tai_pdf_goc(r) if d.get("goc") else None
+                if data:
+                    os.makedirs(os.path.dirname(dich), exist_ok=True)
+                    open(dich, "wb").write(data)
+                    dem["pdf_goc"] += 1
+                elif f and os.path.exists(f):
+                    can_dung.append((r, f, dich))
+        if can_dung:
+            import hd_view
+            print(f"Dựng PDF từ XML cho {len(can_dung)} HĐ (không lấy được bản gốc từ nhà cung cấp)...")
+            for j in range(0, len(can_dung), 50):
+                kiem_tra()
+                lo = can_dung[j:j + 50]
+                tien_do(0.8 + 0.2 * j / len(can_dung), f"Dựng PDF {j}/{len(can_dung)}")
+                kq = hd_view.tao_pdf([f for _, f, _ in lo], os.path.join(os.path.dirname(lo[0][1]), "pdf"))
+                for (r, f, dich), (_, pdf, loi) in zip(lo, kq):
+                    if pdf and os.path.exists(pdf):
+                        os.makedirs(os.path.dirname(dich), exist_ok=True)
+                        shutil.copy2(pdf, dich)
+                        dem["pdf_dung"] += 1
+                    else:
+                        dem["loi"] += 1
+                        print(f"  lỗi PDF {os.path.basename(f)}: {loi}")
+        tien_do(1, "Xong")
+        JOB.status = (f"Xuất xong: {dem['xml']} XML, {dem['pdf_goc']} PDF gốc, {dem['pdf_dung']} PDF dựng từ XML"
+                      + (f", {dem['thieu_xml']} HĐ chưa có XML" if dem["thieu_xml"] else "")
+                      + (f", {dem['loi']} lỗi" if dem["loi"] else ""))
+        print(JOB.status)
+        if os.path.isdir(goc_dir):
+            _mo(goc_dir)
+    except Exception as e:
+        JOB.status = f"Dừng/lỗi: {e}"
+        print(JOB.status)
+    finally:
+        sys.stdout, sys.stderr = _real_stdout, sys.__stderr__
+        JOB.running = False
+
+
+@app.post("/api/inv/xuat")
+def api_inv_xuat():
+    if JOB.running:
+        return jsonify(error="Đang có tiến trình chạy – chờ xong rồi xuất"), 409
+    JOB.running, JOB.log, JOB.status = True, [], "Xuất hóa đơn hàng loạt"
+    JOB.loi, JOB.tong, JOB.xong = [], 1, 0
+    threading.Thread(target=xuat_hang_loat, args=(request.json,), daemon=True).start()
+    return jsonify(ok=True)
 
 
 def _lien_quan(r, x):

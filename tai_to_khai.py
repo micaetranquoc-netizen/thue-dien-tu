@@ -375,6 +375,7 @@ class Dvc:
                 p.get_by_text(re.compile("đã nộp trên thuế điện tử", re.I)).first
             nut.click(timeout=15000)
             p.wait_for_timeout(2500)
+        tb = []
         for i in range(5):
             for nhan, v in (("Từ ngày", tu), ("Đến ngày", den)):
                 o = self._o_theo_nhan(nhan)
@@ -410,6 +411,8 @@ class Dvc:
             if re.search(r"không được quá|vượt quá|quá \d+ ngày", " ".join(tb), re.I):
                 raise QuaDai(" | ".join(tb)[:150])
             print(f"   tìm kiếm lần {i + 1} chưa có kết quả (captcha {code}){' – trang báo: ' + ' | '.join(tb)[:200] if tb else ''}")
+        if re.search(r"chọn từ ngày|nhập.*ngày", " ".join(tb), re.I):
+            return None  # trang không nhận khoảng ngày -> bỏ đoạn này (bảng đang hiện là kết quả cũ, không đọc)
         self.nho_nguoi_dung("Không tự tra cứu được. Hãy nhập ngày + mã xác nhận và bấm Tìm kiếm trên Edge.")
         return True if self.doc_bang() else None  # None = không tra được (khác 0 hồ sơ)
 
@@ -625,6 +628,9 @@ def run(a, pwd):
         tat_ca = []
         from datetime import datetime, timedelta
         t1, t2 = (datetime.strptime(x, "%d/%m/%Y") for x in (a.tu, a.den))
+        hom_nay = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        if t2 > hom_nay:  # trang không cho chọn ngày tương lai ("Vui lòng chọn từ ngày - đến ngày!")
+            t2 = hom_nay
         doan = []  # trang chỉ cho tra tối đa 30 ngày -> chia thành các đoạn 30 ngày liên tiếp
         while t1 <= t2:
             e = min(t2, t1 + timedelta(days=29))

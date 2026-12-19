@@ -146,6 +146,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
       <label><input type="checkbox" id="optAn" checked> Ẩn trình duyệt khi tra cứu tờ khai</label>
       <label><input type="checkbox" id="optHien"> Hiện trình duyệt khi tải hóa đơn</label>
       <label title="Kỳ đã tải đủ thì không tra lại; XML đã có thì không tải lại"><input type="checkbox" id="optThieu" checked> Chỉ tải HĐ còn thiếu</label>
+      <label title="Bỏ tích: chỉ tải cho MST đang chọn ở trên"><input type="checkbox" id="optAllMst"> Tải cho tất cả MST trong danh sách</label>
     </div>
     <div class="tool"><button class="btn g" id="btnRun" onclick="runJob()">▶ Bắt đầu tải</button>
       <button class="btn" id="btnStop" onclick="stopJob()" disabled style="color:#c0392b;border-color:#e3a59f">⏹ Dừng tải</button>
@@ -282,7 +283,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const api=(u,o={})=>fetch(u,{headers:{'Content-Type':'application/json'},...o,body:o.body&&JSON.stringify(o.body)});
-let CFG={accounts:[]}, SEL=JSON.parse(localStorage.sel||'[]'), CUR='tai', GRIDS={};
+let CFG={accounts:[]}, SEL=JSON.parse(localStorage.sel||'[]').slice(0,1), CUR='tai', GRIDS={};
 
 /* ---------- ngày ---------- */
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
@@ -332,14 +333,13 @@ function reloadCur(){({hd:loadHd,bk:loadBk,tk:loadTk,gnt:loadGnt,tq:loadTq,cb:lo
 /* ---------- MST ---------- */
 async function loadCfg(){CFG=await (await api('/api/config')).json();
   SEL=SEL.filter(m=>CFG.accounts.some(a=>a.mst==m));
-  if(!SEL.length)SEL=CFG.accounts.map(a=>a.mst);renderSel()}
+  SEL=SEL.slice(0,1);if(!SEL.length&&CFG.accounts.length)SEL=[CFG.accounts[0].mst];renderSel()}
 function renderSel(){localStorage.sel=JSON.stringify(SEL);
-  const dd=$('#mselDd');dd.innerHTML='<div class="act"><button class="btn" onclick="selAll(1)">Chọn hết</button><button class="btn" onclick="selAll(0)">Bỏ chọn</button></div>'+
-   CFG.accounts.map(a=>`<label><input type="checkbox" value="${a.mst}" ${SEL.includes(a.mst)?'checked':''}> ${a.mst} - ${a.ten||''}</label>`).join('');
-  dd.querySelectorAll('input').forEach(i=>i.onchange=()=>{SEL=[...dd.querySelectorAll('input:checked')].map(x=>x.value);renderSel();reloadCur()});
+  const dd=$('#mselDd');dd.innerHTML=CFG.accounts.map(a=>`<label><input type="radio" name="mstChon" value="${a.mst}" ${SEL.includes(a.mst)?'checked':''}> ${a.mst} - ${a.ten||''}</label>`).join('');
+  dd.querySelectorAll('input').forEach(i=>i.onchange=()=>{SEL=[i.value];$('#msel').classList.remove('open');renderSel();reloadCur()});
   const s=CFG.accounts.filter(a=>SEL.includes(a.mst));
   $('#mselBox').textContent=!CFG.accounts.length?'(chưa có MST – bấm "Quản lý danh sách MST")':s.length==1?`${s[0].mst} - ${s[0].ten||''}  ▾`:`Đã chọn ${s.length} MST  ▾`;
-  $('#mselInfo').textContent=`${CFG.accounts.length} MST trong danh sách, đang chọn ${SEL.length}.`}
+  $('#mselInfo').textContent=`${CFG.accounts.length} MST trong danh sách – bấm tên công ty ở trên để đổi.`}
 function selAll(v){SEL=v?CFG.accounts.map(a=>a.mst):[];renderSel();reloadCur()}
 $('#mselBox').onclick=e=>{$('#msel').classList.toggle('open');e.stopPropagation()};
 document.addEventListener('click',e=>{if(!$('#msel').contains(e.target))$('#msel').classList.remove('open')});
@@ -554,7 +554,7 @@ const vnIso=s=>{const m=/(\d{2})\/(\d{2})\/(\d{4})/.exec(s||'');return m?m[3]+m[
 /* ---------- job ---------- */
 let NEXT=0,POLL=null;
 async function startJob(jobs){if(!SEL.length)return alert('Chọn ít nhất 1 MST');if(!jobs.length)return alert('Chọn loại dữ liệu cần tải');
-  const r=await api('/api/job',{method:'POST',body:{msts:SEL,jobs,tu:vn($('#tu').value),den:vn($('#den').value),xml:$('#optXml').checked,an:$('#optAn').checked,hien:$('#optHien').checked,thieu:$('#optThieu').checked}});
+  const r=await api('/api/job',{method:'POST',body:{msts:CUR=='tai'&&$('#optAllMst').checked?CFG.accounts.map(a=>a.mst):SEL,jobs,tu:vn($('#tu').value),den:vn($('#den').value),xml:$('#optXml').checked,an:$('#optAn').checked,hien:$('#optHien').checked,thieu:$('#optThieu').checked}});
   if(r.status==409)return alert('Đang có tiến trình chạy');$('#log').textContent='';NEXT=0;poll()}
 function copyLog(){const t=$('#log').textContent;if(!t)return alert('Log trống');
   (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>alert('Đã sao chép log. Dán (Ctrl+V) vào tin nhắn gửi hỗ trợ.'),

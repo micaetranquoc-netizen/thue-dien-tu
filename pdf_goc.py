@@ -25,6 +25,7 @@ TRANG_NCC = {
     "0106713804": "https://tracuuhddt78.hilo.com.vn",
     "0100727825": "https://einvoice.fast.com.vn",
     "0105987432": "http://{mst}hd.easyinvoice.vn",  # EasyInvoice: mỗi người bán 1 trang riêng
+    "0106858609": "https://tracuuhoadon.vetc.com.vn",
 }
 
 O_MA = [  # ô nhập mã tra cứu

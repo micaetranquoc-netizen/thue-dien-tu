@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.0.4"
+VERSION = "2.0.5"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -534,6 +534,51 @@ def xml_meta(zp):
     return m
 
 
+def _ma_tu_json(o):
+    """Tìm mã tra cứu + link tra cứu trong JSON chi tiết HĐ (các mục ttruong/dlieu ở mọi cấp)."""
+    ma = link = ""
+    st = [o]
+    while st:
+        x = st.pop()
+        if isinstance(x, dict):
+            t = str(x.get("ttruong") or x.get("TTruong") or "").lower()
+            v = str(x.get("dlieu") or x.get("DLieu") or "").strip()
+            if t and v:
+                if v.lower().startswith("http") and not link:
+                    link = v
+                elif re.search(r"tra c[ứu]u|tracuu|bí mật|bi mat|bảo mật|bao mat|secret|lookup|fkey|mã nhận|search", t) and not ma and len(v) < 80:
+                    ma = v
+            st += list(x.values())
+        elif isinstance(x, list):
+            st += x
+        elif isinstance(x, str) and not link and re.match(r"https?://", x) and "gdt.gov.vn" not in x and len(x) < 200:
+            link = x
+    return ma, link
+
+
+_CT = {}
+
+
+def _detail_meta(p):
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return {}
+    if _CT.get(p, (None,))[0] == mt:
+        return _CT[p][1]
+    m = {}
+    try:
+        ma, link = _ma_tu_json(json.load(open(p, encoding="utf-8")))
+        if ma:
+            m["ma_tc"] = ma
+        if link:
+            m["link_tc"], m["link_rieng"] = link, False
+    except Exception:
+        pass
+    _CT[p] = (mt, m)
+    return m
+
+
 def _ngay_vn(s):
     from tai_hoa_don import ngay_vn
     return ngay_vn(s)
@@ -862,7 +907,7 @@ def invoices(mst, loai):
         return []
     d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}")
     khoa = (mst, loai, out_dir())
-    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"), os.path.join(d, "pdf_goc"))  # đổi file/ghi chú/thư mục -> đọc lại
+    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"), os.path.join(d, "pdf_goc"), os.path.join(d, "detail"))  # đổi file/ghi chú/thư mục -> đọc lại
     if _INV.get(khoa, (None,))[0] == dau:
         return _INV[khoa][1]
     rows = _invoices(mst, loai, p)
@@ -894,6 +939,10 @@ def _invoices(mst, loai, p):
             "file": f if os.path.exists(f) else "",
             **({k: v for k, v in xml_meta(f).items()} if os.path.exists(f) else {}),
             "pdf": _pdf_of(f) if os.path.exists(_pdf_of(f)) else ""})
+        dm = _detail_meta(os.path.join(xml_dir, "detail", f"{x.get('nbmst')}_{x.get('khmshdon')}{x.get('khhdon')}_{x.get('shdon')}.json"))
+        for kk, vv in dm.items():
+            if not rows[-1].get(kk):
+                rows[-1][kk] = vv
         g = os.path.join(xml_dir, "pdf_goc", f"{x.get('nbmst')}_{x.get('khmshdon')}{x.get('khhdon')}_{x.get('shdon')}.pdf")
         if os.path.exists(g):
             rows[-1]["pdf_goc"] = g

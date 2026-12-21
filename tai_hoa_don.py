@@ -7,7 +7,7 @@ API: https://hoadondientu.gdt.gov.vn/api/...
 Dòng lệnh:
   python tai_hoa_don.py -u 0101234567 --tu 01/11/2026 --den 30/11/2026 --loai mua
 """
-import argparse, base64, re, calendar, csv, getpass, json, os, sys, time, urllib.parse, uuid
+import argparse, base64, zipfile, re, calendar, csv, getpass, json, os, sys, time, urllib.parse, uuid
 from datetime import datetime, timedelta, timezone
 
 import captcha
@@ -427,6 +427,21 @@ class GdtClient:
         q = urllib.parse.urlencode({k: it.get(k) or "" for k in ("nbmst", "khhdon", "shdon", "khmshdon")})
         return f"{API}/{it.get('_pre', 'query')}/invoices/export-xml?{q}"
 
+    def detail(self, it):
+        """JSON chi tiết hóa đơn trên cổng (có 'thông tin khác' người bán khai: mã tra cứu, link tra cứu…)."""
+        q = urllib.parse.urlencode({k: it.get(k) or "" for k in ("nbmst", "khhdon", "shdon", "khmshdon")})
+        for att in range(4):
+            kiem_tra()
+            r = self.fetch(f"{API}/{it.get('_pre', 'query')}/invoices/detail?{q}", "Xem hóa đơn")
+            st = r.get("status")
+            if st == 200 and (r.get("body") or "").strip().startswith("{"):
+                return r["body"], 200
+            if st == 429:
+                time.sleep((10, 20, 40, 60)[att])
+                continue
+            return None, st
+        return None, 429
+
     def export_xml_many(self, items, conc=4, gian=0):
         """Tải XML song song (conc luồng, mỗi luồng nghỉ gian ms giữa 2 lần gọi).
         Trả list bytes | None, số lần bị 429, list mã HTTP."""
@@ -697,6 +712,46 @@ def run(a, pwd):
             print(f"  không tải được {len(ds_f)} XML – {nh}: {', '.join(ds_f[:5])}{' …' if len(ds_f) > 5 else ''}")
         if any("không mã" in nh for nh in loi_ma):
             print("  (HĐ không mã: cổng thuế thường không có file XML gốc – xem chi tiết trên cổng hoặc lấy từ người bán)")
+        # mã tra cứu HĐ gốc: XML nhiều NCC không ghi -> lấy 'thông tin khác' trong chi tiết HĐ trên cổng
+        if getattr(a, "ma_tc", True) and a.loai == "mua":
+            ct_dir = os.path.join(xml_dir, "detail")
+            os.makedirs(ct_dir, exist_ok=True)
+            ten_j = lambda it: ten_f(it)[:-4] + ".json"
+
+            def co_ma(it):
+                z = os.path.join(xml_dir, ten_f(it))
+                if not os.path.exists(z):
+                    return False
+                try:
+                    with zipfile.ZipFile(z) as zz:
+                        s = b" ".join(zz.read(n) for n in zz.namelist() if n.lower().endswith(".xml")).decode("utf-8", "ignore")
+                    return bool(re.search(r"<MSTTCGP>0101243150<", s)) or bool(re.search(
+                        r"<TTruong>[^<]*(tra cứu|bí mật|bảo mật|tracuu|lookup|secret)[^<]*</TTruong>\s*<KDLieu>[^<]*</KDLieu>\s*<DLieu>\s*\S", s, re.I))
+                except Exception:
+                    return False
+            can_ct = [it for it in ds if not os.path.exists(os.path.join(ct_dir, ten_j(it))) and not co_ma(it)]
+            if can_ct:
+                print(f"Lấy mã tra cứu HĐ gốc (chi tiết HĐ trên cổng): {len(can_ct)} hóa đơn…")
+            in_mau = True
+            for j, it in enumerate(can_ct, 1):
+                kiem_tra()
+                tien_do(w_q + (1 - w_q) * 0.95, f"Lấy mã tra cứu {j}/{len(can_ct)}")
+                body, st = c.detail(it)
+                if body:
+                    open(os.path.join(ct_dir, ten_j(it)), "w", encoding="utf-8").write(body)
+                    if in_mau:  # ghi mẫu vào nhật ký để dò thêm nhà cung cấp
+                        in_mau = False
+                        try:
+                            jj = json.loads(body)
+                            print("  mẫu chi tiết – các trường:", ", ".join(list(jj)[:60]))
+                            for kk, vv in jj.items():
+                                if "ttkhac" in kk.lower() and vv:
+                                    print(f"  {kk}: {json.dumps(vv, ensure_ascii=False)[:600]}")
+                        except Exception:
+                            pass
+                elif st not in (429,):
+                    open(os.path.join(ct_dir, ten_j(it)), "w", encoding="utf-8").write("{}")
+                time.sleep(1.2)
         bk = os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx")
         tien_do(0.99, "Lập bảng kê hàng hóa")
         if kq["xml_moi"] or not os.path.exists(bk) or not thieu:

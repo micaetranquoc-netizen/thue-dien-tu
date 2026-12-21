@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.0.3"
+VERSION = "2.0.4"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -92,7 +92,8 @@ def _khong_luu_dem(r):  # cửa sổ ứng dụng (WebView2) không được gi�
 def api_config():
     c = load_cfg()
     accs = [{**a, "co_mk_hd": bool(get_pw("hd", a["mst"])),
-             "co_mk_etax": bool(get_pw("etax", a.get("etax_user", "")))} for a in c["accounts"]]
+             "co_mk_etax": bool(get_pw("etax", a.get("etax_user", ""))),
+             "co_mk_email": bool(a.get("email") and get_pw("email", a["email"]))} for a in c["accounts"]]
     return jsonify({"accounts": accs, "out": c.get("out") or DEFAULT_OUT, "version": VERSION})
 
 
@@ -104,7 +105,10 @@ def api_account_save():
     if not mst:
         abort(400)
     acc = {"mst": mst, "ten": d.get("ten", "").strip(),
-           "etax_user": d.get("etax_user", "").strip() or f"{mst}-QL"}
+           "etax_user": d.get("etax_user", "").strip() or f"{mst}-QL",
+           "email": d.get("email", "").strip(), "imap": d.get("imap", "").strip()}
+    if acc["email"]:
+        set_pw("email", acc["email"], d.get("email_pw", ""))
     set_pw("hd", mst, d.get("hd_pw", ""))
     set_pw("etax", acc["etax_user"], d.get("etax_pw", ""))
     old = d.get("old_mst") or mst
@@ -574,6 +578,135 @@ def api_inv_pdf():
     return jsonify(ok=len(ok), loi=[f"{os.path.basename(a)}: {c}" for a, b, c in kq if not b])
 
 
+def _ten_hd(r):
+    return f"{r.get('mst_ban') or ''}_{r.get('ky_hieu') or ''}_{r.get('so') or ''}"
+
+
+def _goc_path(mst, loai, r):
+    return os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}", "pdf_goc", _ten_hd(r) + ".pdf")
+
+
+def nhap_goc(d):
+    """Lấy PDF/XML gốc: tải đính kèm email (nếu đã cài) + đọc thư mục thả PDF, ghép với HĐ đã tải."""
+    import nhap_pdf
+    import shutil
+    from dieu_khien import tien_do, kiem_tra, STOP
+    STOP.clear()
+    sys.stdout = sys.stderr = JOB
+    mst = d["mst"]
+    acc = next((a for a in load_cfg()["accounts"] if a["mst"] == mst), {})
+    nhan = os.path.join(out_dir(), mst, "HD_goc_nhan")  # thư mục thả PDF (bạn chép vào đây)
+    mail_dir = os.path.join(out_dir(), mst, "HD_goc_nhan", "_email")
+    os.makedirs(nhan, exist_ok=True)
+    dem = {"goc": 0, "xml": 0, "da_co": 0, "khong_khop": 0}
+    try:
+        if d.get("email") and acc.get("email"):
+            pw = get_pw("email", acc["email"])
+            if not pw:
+                print("⚠ Chưa lưu mật khẩu ứng dụng email – vào Quản lý MST để nhập")
+            else:
+                host = acc.get("imap") or nhap_pdf.imap_host(acc["email"])
+                print(f"Đọc email {acc['email']} ({host}), {d.get('ngay', 60)} ngày gần đây…")
+                tien_do(0.05, "Đọc email")
+                try:
+                    n = nhap_pdf.lay_email(host, acc["email"], pw, mail_dir, int(d.get("ngay", 60)))
+                    print(f"  tải {n} file đính kèm mới")
+                except Exception as e:
+                    print(f"❌ Không đọc được email: {e}")
+                    JOB.loi.append(f"{mst} email: {e}")
+        thu = [nhan] + ([d["thu_muc"]] if d.get("thu_muc") and os.path.isdir(d["thu_muc"]) else [])
+        for t in thu:
+            nhap_pdf.giai_zip(t)
+        rows = {lo: invoices(mst, lo) for lo in ("mua", "ban")}
+        tat = [(lo, r) for lo in rows for r in rows[lo]]
+        idx_p = os.path.join(nhan, "_da_doc.json")
+        try:
+            idx = json.load(open(idx_p, encoding="utf-8"))
+        except Exception:
+            idx = {}
+        files = []
+        for t in thu:
+            for dp, _, fs in os.walk(t):
+                files += [os.path.join(dp, f) for f in fs if re.search(r"\.(pdf|xml)$", f, re.I)]
+        print(f"Đọc {len(files)} file PDF/XML trong: {', '.join(thu)}")
+        for i, f in enumerate(files, 1):
+            kiem_tra()
+            tien_do(0.1 + 0.9 * i / max(len(files), 1), f"Ghép file {i}/{len(files)}")
+            khoa = f"{f}|{os.path.getmtime(f)}"
+            if idx.get(khoa) == "ok":
+                dem["da_co"] += 1
+                continue
+            if f.lower().endswith(".xml"):  # XML gốc người bán gửi -> bù cho HĐ cổng thuế không có XML (HĐ không mã…)
+                try:
+                    r0 = _root(open(f, "rb").read())
+                    mb, kh, so = _first(r0, "MST"), _first(r0, "KHMSHDon") + _first(r0, "KHHDon"), _first(r0, "SHDon").lstrip("0")
+                    hit = next(((lo, r) for lo, r in tat if r.get("mst_ban") == mb and r.get("ky_hieu") == kh
+                                and str(r.get("so")).lstrip("0") == so), None)
+                    if hit:
+                        lo, r = hit
+                        z = os.path.join(out_dir(), mst, "hoa_don", f"xml_{lo}", _ten_hd(r) + ".zip")
+                        if not os.path.exists(z):
+                            os.makedirs(os.path.dirname(z), exist_ok=True)
+                            with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zz:
+                                zz.write(f, os.path.basename(f))
+                            dem["xml"] += 1
+                            print(f"  + XML {os.path.basename(f)} -> HĐ {r['ky_hieu']} số {r['so']}")
+                        idx[khoa] = "ok"
+                    else:
+                        idx[khoa] = "khong"
+                except Exception:
+                    idx[khoa] = "loi"
+                continue
+            hit = None
+            for lo in rows:
+                r, diem = nhap_pdf.ghep(f, rows[lo])
+                if r:
+                    hit = (lo, r)
+                    break
+            if not hit:
+                dem["khong_khop"] += 1
+                idx[khoa] = "khong"
+                continue
+            lo, r = hit
+            g = _goc_path(mst, lo, r)
+            os.makedirs(os.path.dirname(g), exist_ok=True)
+            shutil.copy2(f, g)
+            idx[khoa] = "ok"
+            dem["goc"] += 1
+            print(f"  + PDF gốc {os.path.basename(f)} -> HĐ {'mua' if lo == 'mua' else 'bán'} {r['ky_hieu']} số {r['so']}")
+        json.dump(idx, open(idx_p, "w", encoding="utf-8"), ensure_ascii=False)
+        JOB.status = (f"Ghép xong: {dem['goc']} PDF gốc, {dem['xml']} XML bù"
+                      + (f", {dem['khong_khop']} file không khớp HĐ nào" if dem["khong_khop"] else ""))
+        print(JOB.status)
+    except Exception as e:
+        JOB.status = f"Dừng/lỗi: {e}"
+        print(JOB.status)
+    finally:
+        sys.stdout, sys.stderr = _real_stdout, sys.__stderr__
+        JOB.running = False
+
+
+@app.post("/api/inv/nhap")
+def api_inv_nhap():
+    if JOB.running:
+        return jsonify(error="Đang có tiến trình chạy – chờ xong rồi làm"), 409
+    JOB.running, JOB.log, JOB.status = True, [], "Lấy HĐ gốc"
+    JOB.loi, JOB.tong, JOB.xong = [], 1, 0
+    threading.Thread(target=nhap_goc, args=(request.json,), daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.post("/api/chon_thu_muc")
+def api_chon_thu_muc():
+    try:
+        import webview
+        w = webview.windows[0]
+        r = w.create_file_dialog(webview.FOLDER_DIALOG)
+        return jsonify(path=(r[0] if r else ""))
+    except Exception as e:
+        return jsonify(path="", loi=str(e))
+
+
 def xuat_hang_loat(d):
     """Lưu XML / PDF của các HĐ đã chọn vào thư mục theo tháng: <MST>/Xuat_hoa_don/<Mua vao|Ban ra>/<yyyy-mm>/XML|PDF."""
     import shutil
@@ -614,17 +747,18 @@ def xuat_hang_loat(d):
                     shutil.copy2(f, os.path.join(thang, "XML", ten(r, ".zip")))
                 dem["xml"] += 1
             if d.get("pdf"):
-                dich = os.path.join(thang, "PDF", ten(r, ".pdf"))
+                dich = os.path.join(thang, "PDF", ten(r, "_HD-GOC.pdf"))
+                dung = os.path.join(thang, "PDF", ten(r, "_BAN-DUNG.pdf"))
                 if os.path.exists(dich):
                     continue
                 data = None
-                if bo:
-                    cache = os.path.join(os.path.dirname(f or goc_dir), "pdf_goc", os.path.basename(_pdf_of(f or "x.zip")))
-                    if f and os.path.exists(cache):
-                        data = open(cache, "rb").read()
-                    else:
+                cache = _goc_path(mst, loai, r)
+                if os.path.exists(cache):
+                    data = open(cache, "rb").read()
+                elif bo:
+                    if True:
                         data, ly = bo.lay(r)
-                        if data and f:
+                        if data:
                             os.makedirs(os.path.dirname(cache), exist_ok=True)
                             open(cache, "wb").write(data)
                         nh = r.get("ncc") or "?"
@@ -633,9 +767,11 @@ def xuat_hang_loat(d):
                 if data:
                     os.makedirs(os.path.dirname(dich), exist_ok=True)
                     open(dich, "wb").write(data)
+                    if os.path.exists(dung):
+                        os.remove(dung)  # đã có bản gốc -> bỏ bản dựng cũ
                     dem["pdf_goc"] += 1
-                elif f and os.path.exists(f):
-                    can_dung.append((r, f, dich))
+                elif f and os.path.exists(f) and not os.path.exists(dung):
+                    can_dung.append((r, f, dung))
         if bo:
             bo.dong()
             print("PDF gốc theo nhà cung cấp:")
@@ -726,7 +862,7 @@ def invoices(mst, loai):
         return []
     d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}")
     khoa = (mst, loai, out_dir())
-    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"))  # đổi file/ghi chú/thư mục -> đọc lại
+    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"), os.path.join(d, "pdf_goc"))  # đổi file/ghi chú/thư mục -> đọc lại
     if _INV.get(khoa, (None,))[0] == dau:
         return _INV[khoa][1]
     rows = _invoices(mst, loai, p)
@@ -758,6 +894,9 @@ def _invoices(mst, loai, p):
             "file": f if os.path.exists(f) else "",
             **({k: v for k, v in xml_meta(f).items()} if os.path.exists(f) else {}),
             "pdf": _pdf_of(f) if os.path.exists(_pdf_of(f)) else ""})
+        g = os.path.join(xml_dir, "pdf_goc", f"{x.get('nbmst')}_{x.get('khmshdon')}{x.get('khhdon')}_{x.get('shdon')}.pdf")
+        if os.path.exists(g):
+            rows[-1]["pdf_goc"] = g
         r = rows[-1]
         lh = r.get("loai_hd", "")
         if lh == "HĐ chiết khấu":  # hóa đơn chiết khấu -> giá trị âm

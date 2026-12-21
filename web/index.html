@@ -253,7 +253,9 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
     <label><input type="radio" name="xuPham" value="tich"> Chỉ các HĐ đã tích chọn</label>
     <label><input type="checkbox" id="xuXml" checked> File XML</label>
     <label><input type="checkbox" id="xuPdf" checked> File PDF</label>
-    <label style="margin-left:22px"><input type="checkbox" id="xuGoc" checked> Ưu tiên PDF gốc của nhà cung cấp (MISA… có mã tra cứu); không lấy được bản gốc thì dựng PDF từ XML</label>
+    <label style="margin-left:22px"><input type="checkbox" id="xuGoc" checked> Ưu tiên PDF gốc từ trang tra cứu của nhà cung cấp (MISA, EasyInvoice, Viettel, VNPT, HiLo, FAST, ngân hàng…); không lấy được bản gốc thì dựng PDF từ XML</label>
+    <label style="margin-left:44px"><input type="checkbox" id="xuHoi"> Captcha khó đọc thì hỏi tôi nhập</label>
+    <label style="margin-left:44px"><input type="checkbox" id="xuHien"> Hiện trình duyệt khi lấy PDF gốc</label>
   </div>
   <p class="mut">Lưu vào: <b>Thư mục lưu / MST / Xuat_hoa_don / Mua vao hoặc Ban ra / năm-tháng / XML, PDF</b>. Xong sẽ tự mở thư mục.</p>
   <div class="tool"><span class="sp"></span><button class="btn g" onclick="chayXuat()">Bắt đầu</button><button class="btn" onclick="closeM('mXuat')">Đóng</button></div>
@@ -561,7 +563,7 @@ function dsXuat(){const st=GRIDS.gHd;if(!st)return [];if(document.querySelector(
 function tomXuat(){const r=dsXuat(),cx=r.filter(x=>x.file).length;$('#xuTom').innerHTML=`<b>${r.length}</b> hóa đơn ${$('#hdLoai').value=='mua'?'mua vào':'bán ra'} – ${cx} có XML${r.length-cx?`, <span style="color:#c62828">${r.length-cx} chưa có XML (bấm Tải hóa đơn trước)</span>`:''}.`}
 function openXuat(){if(SEL.length!=1)return alert('Chọn 1 MST');$$('[name=xuPham]').forEach(x=>x.onchange=tomXuat);tomXuat();$('#mXuat').classList.add('on')}
 async function chayXuat(){const r=dsXuat();if(!r.length)return alert('Không có hóa đơn nào');if(!$('#xuXml').checked&&!$('#xuPdf').checked)return alert('Chọn XML hoặc PDF');
-  const j=await api('/api/inv/xuat',{method:'POST',body:{mst:SEL[0],loai:$('#hdLoai').value,keys:r.map(x=>x.key),xml:$('#xuXml').checked,pdf:$('#xuPdf').checked,goc:$('#xuGoc').checked}});
+  const j=await api('/api/inv/xuat',{method:'POST',body:{mst:SEL[0],loai:$('#hdLoai').value,keys:r.map(x=>x.key),xml:$('#xuXml').checked,pdf:$('#xuPdf').checked,goc:$('#xuGoc').checked,hoi:$('#xuHoi').checked,hien:$('#xuHien').checked}});
   if(!j.ok)return alert((await j.json()).error||'Không chạy được');closeM('mXuat');toast(`Đang xuất ${r.length} hóa đơn… (xem tiến độ ở mục Tải dữ liệu)`);WAS=true;poll()}
 /* ---------- tự động ---------- */
 async function openAuto(){const a=await (await api('/api/auto')).json();$('#auBat').checked=a.bat;$('#auKieu').value=a.kieu;$('#auThu').value=a.thu;$('#auGio').value=a.gio;

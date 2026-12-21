@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -401,7 +401,8 @@ def _inv_key(x):
 NCC = {"0100109106": ("Viettel", "https://vinvoice.viettel.vn/utilities/invoice-search"),
        "0100684378": ("VNPT", ""), "0101243150": ("MISA", "https://www.meinvoice.vn/tra-cuu"),
        "0101360697": ("BKAV", "https://van.ehoadon.vn/TCHD"), "0101248141": ("FPT", ""),
-       "0105987432": ("SoftDreams (EasyInvoice)", "")}
+       "0105987432": ("SoftDreams (EasyInvoice)", ""), "0106713804": ("HiLo", "https://tracuuhddt78.hilo.com.vn"),
+       "0100727825": ("FAST", "https://einvoice.fast.com.vn")}
 _META = {}
 _META_BAN = [False]  # có thay đổi chưa ghi đĩa
 
@@ -439,7 +440,7 @@ def xml_meta(zp):
     except OSError:
         return {}
     _meta_load()
-    if _META.get(zp, (None,))[0] == mt and _META[zp][1].get("_v") == 2:
+    if _META.get(zp, (None,))[0] == mt and _META[zp][1].get("_v") == 3:
         return _META[zp][1]
     _META_BAN[0] = True
     m = {}
@@ -473,6 +474,18 @@ def xml_meta(zp):
                     if t.lower().startswith("http") and "w3.org" not in t and "xmldsig" not in t:
                         link = t
                         break
+            m["tcgp"] = tc
+            if not ma or not link:
+                chu = " ".join((e.text or "") for e in r.iter() if e.tag not in ("SignatureValue", "X509Certificate", "DigestValue"))
+                if not ma:
+                    mm = re.search(r"(?:mã\s*tra\s*cứu|mã\s*nhận\s*hóa\s*đơn|search\s*code|invoice\s*code)\s*[:：]?\s*([A-Za-z0-9_\-]{5,60})", chu, re.I)
+                    ma = mm[1] if mm else ma
+                if not link:
+                    mm = re.search(r"tra\s*cứu[^:]{0,60}?(?:tại|website|web)\s*[:：]?\s*((?:https?://)?[a-z0-9][a-z0-9.\-]+\.[a-z]{2,}(?:/[^\s,;)]*)?)", chu, re.I)
+                    if mm:
+                        link = mm[1] if mm[1].lower().startswith("http") else "https://" + mm[1]
+            if not link and tc == "0105987432":  # EasyInvoice: trang riêng của từng người bán
+                link_ncc = f"http://{_first(r, 'MST')}hd.easyinvoice.vn"
             m.update(ma_tc=ma, link_tc=link or link_ncc, link_rieng=bool(link))
             items = list(r.iter("HHDVu"))
             if items:
@@ -512,7 +525,7 @@ def xml_meta(zp):
                 m["xml_mst_mua"] = _first(nm, "MST")
     except Exception:
         pass
-    m["_v"] = 2
+    m["_v"] = 3
     _META[zp] = (mt, m)
     return m
 
@@ -561,30 +574,9 @@ def api_inv_pdf():
     return jsonify(ok=len(ok), loi=[f"{os.path.basename(a)}: {c}" for a, b, c in kq if not b])
 
 
-def _tai_pdf_goc(r):
-    """Thử lấy PDF gốc từ nhà cung cấp HĐĐT. Trả bytes PDF hoặc None (không lấy được -> dùng bản dựng từ XML)."""
-    import urllib.request
-    ma, link, ncc = (r.get("ma_tc") or "").strip(), (r.get("link_tc") or "").strip(), (r.get("ncc") or "")
-    urls = []
-    if ma and "MISA" in ncc:
-        urls.append("https://www.meinvoice.vn/tra-cuu/DownloadHandler.ashx?Type=pdf&Code=" + urllib.parse.quote(ma))
-    if link and r.get("link_rieng") and re.search(r"\.pdf|download|getpdf|type=pdf", link, re.I):
-        urls.append(link)
-    for u in urls:
-        try:
-            q = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/120"})
-            data = urllib.request.urlopen(q, timeout=25).read(30_000_000)
-            if data[:4] == b"%PDF":
-                return data
-        except Exception:
-            pass
-    return None
-
-
 def xuat_hang_loat(d):
     """Lưu XML / PDF của các HĐ đã chọn vào thư mục theo tháng: <MST>/Xuat_hoa_don/<Mua vao|Ban ra>/<yyyy-mm>/XML|PDF."""
     import shutil
-    import urllib.parse  # noqa: F401 (dùng trong _tai_pdf_goc)
     from dieu_khien import tien_do, kiem_tra, STOP
     STOP.clear()
     sys.stdout = sys.stderr = JOB
@@ -593,11 +585,19 @@ def xuat_hang_loat(d):
     rows = [r for r in invoices(mst, loai) if r.get("key") in keys]
     goc_dir = os.path.join(out_dir(), mst, "Xuat_hoa_don", "Mua vao" if loai == "mua" else "Ban ra")
     dem = {"xml": 0, "pdf_goc": 0, "pdf_dung": 0, "thieu_xml": 0, "loi": 0}
+    bo = None
     ten = lambda r, ext: re.sub(r'[\\/:*?"<>|]', "_", f"{r.get('ngay', '')}_{r.get('ky_hieu', '')}_{r.get('so', '')}_"
                                 f"{r.get('mst_ban') if loai == 'mua' else (r.get('mst_mua') or 'NTD')}") + ext
     try:
         print(f"Xuất {len(rows)} hóa đơn {'mua vào' if loai == 'mua' else 'bán ra'} theo tháng -> {goc_dir}")
-        can_dung = []
+        can_dung, bo = [], None
+        if d.get("pdf") and d.get("goc"):
+            import pdf_goc
+            hoi = None
+            if d.get("hoi"):
+                hoi = lambda b64: JOB.ask(f'CAPTCHA_SVG:<img src="data:image/png;base64,{b64}" style="height:60px">')
+            bo = pdf_goc.LayPdfGoc(DATA, hien=bool(d.get("hien")), hoi_captcha=hoi)
+            ly_do = {}
         for i, r in enumerate(rows, 1):
             kiem_tra()
             tien_do(0.8 * i / max(len(rows), 1), f"Xuất hóa đơn {i}/{len(rows)}")
@@ -617,13 +617,30 @@ def xuat_hang_loat(d):
                 dich = os.path.join(thang, "PDF", ten(r, ".pdf"))
                 if os.path.exists(dich):
                     continue
-                data = _tai_pdf_goc(r) if d.get("goc") else None
+                data = None
+                if bo:
+                    cache = os.path.join(os.path.dirname(f or goc_dir), "pdf_goc", os.path.basename(_pdf_of(f or "x.zip")))
+                    if f and os.path.exists(cache):
+                        data = open(cache, "rb").read()
+                    else:
+                        data, ly = bo.lay(r)
+                        if data and f:
+                            os.makedirs(os.path.dirname(cache), exist_ok=True)
+                            open(cache, "wb").write(data)
+                        nh = r.get("ncc") or "?"
+                        ly_do.setdefault(nh, {}).setdefault("✔ " + ly if data else ly, 0)
+                        ly_do[nh]["✔ " + ly if data else ly] += 1
                 if data:
                     os.makedirs(os.path.dirname(dich), exist_ok=True)
                     open(dich, "wb").write(data)
                     dem["pdf_goc"] += 1
                 elif f and os.path.exists(f):
                     can_dung.append((r, f, dich))
+        if bo:
+            bo.dong()
+            print("PDF gốc theo nhà cung cấp:")
+            for nh, x in ly_do.items():
+                print(f"  {nh}: " + "; ".join(f"{a} ×{b}" for a, b in x.items()))
         if can_dung:
             import hd_view
             print(f"Dựng PDF từ XML cho {len(can_dung)} HĐ (không lấy được bản gốc từ nhà cung cấp)...")
@@ -651,6 +668,10 @@ def xuat_hang_loat(d):
         JOB.status = f"Dừng/lỗi: {e}"
         print(JOB.status)
     finally:
+        try:
+            bo and bo.dong()
+        except Exception:
+            pass
         sys.stdout, sys.stderr = _real_stdout, sys.__stderr__
         JOB.running = False
 

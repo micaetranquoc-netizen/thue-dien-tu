@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -440,7 +440,7 @@ def xml_meta(zp):
     except OSError:
         return {}
     _meta_load()
-    if _META.get(zp, (None,))[0] == mt and _META[zp][1].get("_v") == 3:
+    if _META.get(zp, (None,))[0] == mt and _META[zp][1].get("_v") == 4:
         return _META[zp][1]
     _META_BAN[0] = True
     m = {}
@@ -465,7 +465,7 @@ def xml_meta(zp):
                     continue
                 if v.lower().startswith("http") and not link:
                     link = v
-                elif re.search(r"tra c[ứu]u|tracuu|matc|mã tc|ma tc|bảo mật|bao mat|fkey|search|lookup|secret|mã nhận|transaction", k) \
+                elif re.search(r"tra c[ứu]u|tracuu|matc|mã tc|ma tc|bảo mật|bao mat|bí mật|bi mat|mật mã|fkey|search|lookup|secret|mã nhận|transaction|reservation", k) \
                         and not ma and len(v) < 80:
                     ma = v
             if not link:
@@ -478,7 +478,7 @@ def xml_meta(zp):
             if not ma or not link:
                 chu = " ".join((e.text or "") for e in r.iter() if e.tag not in ("SignatureValue", "X509Certificate", "DigestValue"))
                 if not ma:
-                    mm = re.search(r"(?:mã\s*tra\s*cứu|mã\s*nhận\s*hóa\s*đơn|search\s*code|invoice\s*code)\s*[:：]?\s*([A-Za-z0-9_\-]{5,60})", chu, re.I)
+                    mm = re.search(r"(?:mã\s*tra\s*cứu|mã\s*(?:số\s*)?bí\s*mật|mã\s*bảo\s*mật|mã\s*nhận\s*hóa\s*đơn|search\s*code|invoice\s*code|secret\s*code)\s*[:：]?\s*([A-Za-z0-9_\-]{5,60})", chu, re.I)
                     ma = mm[1] if mm else ma
                 if not link:
                     mm = re.search(r"tra\s*cứu[^:]{0,60}?(?:tại|website|web)\s*[:：]?\s*((?:https?://)?[a-z0-9][a-z0-9.\-]+\.[a-z]{2,}(?:/[^\s,;)]*)?)", chu, re.I)
@@ -525,7 +525,7 @@ def xml_meta(zp):
                 m["xml_mst_mua"] = _first(nm, "MST")
     except Exception:
         pass
-    m["_v"] = 3
+    m["_v"] = 4
     _META[zp] = (mt, m)
     return m
 

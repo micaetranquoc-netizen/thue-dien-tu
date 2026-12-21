@@ -34,10 +34,14 @@ O_MA = [  # ô nhập mã tra cứu
     "input[name*='fkey' i]", "input[id*='fkey' i]", "input[name*='secret' i]", "input[name*='code' i]:not([name*='captcha' i])",
     "input[placeholder*='tra cứu' i]", "input[placeholder*='mã hóa đơn' i]", "input[placeholder*='mã nhận' i]",
     "input[placeholder*='invoice code' i]", "input[placeholder*='search code' i]", "input[placeholder*='mã bảo mật' i]",
+    "input[placeholder*='bí mật' i]", "input[placeholder*='secret' i]", "input[formcontrolname*='secret' i]",
+    "input[formcontrolname*='lookup' i]", "input[formcontrolname*='code' i]:not([formcontrolname*='captcha' i])",
+    "input[name*='reservation' i]", "input[id*='secret' i]",
 ]
 O_MST = ["input[name*='mst' i]:not([name*='captcha' i])", "input[id*='mst' i]", "input[name*='taxcode' i]",
+         "input[formcontrolname*='tax' i]", "input[formcontrolname*='mst' i]", "input[name*='supplier' i]",
          "input[id*='taxcode' i]", "input[placeholder*='mã số thuế' i]", "input[placeholder*='tax code' i]"]
-O_CAP = ["input[name*='captcha' i]", "input[id*='captcha' i]", "input[name*='capcha' i]", "input[id*='capcha' i]",
+O_CAP = ["input[name*='captcha' i]", "input[id*='captcha' i]", "input[formcontrolname*='captcha' i]", "input[name*='capcha' i]", "input[id*='capcha' i]",
          "input[placeholder*='xác nhận' i]", "input[placeholder*='xác thực' i]", "input[placeholder*='captcha' i]",
          "input[placeholder*='mã kiểm tra' i]", "input[name*='verify' i]"]
 ANH_CAP = ["img[src*='captcha' i]", "img[id*='captcha' i]", "img[class*='captcha' i]", "img[src*='capcha' i]",

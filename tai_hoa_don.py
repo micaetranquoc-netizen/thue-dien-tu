@@ -591,8 +591,16 @@ def run(a, pwd):
             ck = f"v2|{a.loai}|{fam}{extra}|{t1:%Y-%m-%d}|{t2:%Y-%m-%d}"
             o = cache.get(ck) or {}
             ks = o.get("keys") if isinstance(o, dict) else None
-            if (thieu and ks is not None and o.get("luc", "") >= f"{t2 + timedelta(days=15):%Y-%m-%d}"
-                    and all(k in cu_map for k in ks)):
+            # danh sách từng khoảng lưu riêng -> bị dừng giữa chừng thì lần sau vẫn dùng lại được
+            f_k = os.path.join(a.out, "_tra", re.sub(r"[^\w.-]", "_", ck) + ".json")
+            du = thieu and ks is not None and o.get("luc", "") >= f"{t2 + timedelta(days=15):%Y-%m-%d}"
+            if du and not all(k in cu_map for k in ks) and os.path.exists(f_k):
+                try:
+                    for x in json.load(open(f_k, encoding="utf-8")):
+                        cu_map.setdefault(kstr(x), x)
+                except Exception:
+                    pass
+            if du and all(k in cu_map for k in ks):
                 items = [cu_map[k] for k in ks]  # kỳ đã tra đủ -> dùng lại danh sách đã lưu
                 bo_qua += 1
             else:
@@ -610,6 +618,8 @@ def run(a, pwd):
                             for _ in range(10 * (lan + 1)):
                                 kiem_tra()
                                 time.sleep(1)
+                    os.makedirs(os.path.dirname(f_k), exist_ok=True)
+                    json.dump(items, open(f_k, "w", encoding="utf-8"), ensure_ascii=False)
                     cache[ck] = {"luc": f"{datetime.now():%Y-%m-%d}", "keys": [kstr(x) for x in items]}
                     json.dump(cache, open(cp, "w", encoding="utf-8"), indent=0)
                 except (DungTai, LoiDangNhap):
@@ -667,13 +677,14 @@ def run(a, pwd):
         kq["xml_co_san"] = len(ds) - len(can) - n_bq
         if n_bq:
             print(f"Bỏ qua {n_bq} HĐ cổng thuế không có XML (đã thử trước đó, 7 ngày sau tự thử lại)")
+        co0, tong_x = kq["xml_co_san"], max(len(ds) - n_bq, 1)
         if can:
-            print(f"Tải XML: {len(can)} hóa đơn cần tải ({kq['xml_co_san']} đã có)")
+            print(f"Tải XML: đã có {co0}/{tong_x} từ các lần trước -> tải tiếp {len(can)} HĐ còn thiếu")
         conc, gian, ok_lien, t0, xong, con_lai = 2, 400, 0, time.time(), 0, []
-        tien_do(w_q, f"Tải XML 0/{len(can)}")
+        tran = 4  # số luồng tối đa; bị 429 ở mức nào thì lần sau không vượt mức đó
         for i in range(0, len(can), 24):
             kiem_tra()
-            tien_do(w_q + (1 - w_q) * 0.9 * xong / max(len(can), 1), f"Tải XML {xong}/{len(can)}")
+            tien_do(w_q + (1 - w_q) * 0.9 * (co0 + xong) / tong_x, f"Tải XML {co0 + xong}/{tong_x}")
             lo = can[i:i + 24]
             datas, n429, sts = c.export_xml_many(lo, conc, gian)
             for it, data, s in zip(lo, datas, sts):
@@ -688,8 +699,11 @@ def run(a, pwd):
                     con_lai.append(it)
             xong += len(lo)
             tg = max(time.time() - t0, 1)
-            print(f"  [{xong}/{len(can)}] đã tải {kq['xml_moi']} XML · {conc} luồng · ~{kq['xml_moi'] * 60 / tg:.0f} HĐ/phút")
+            con_phut = (len(can) - xong) / max(kq['xml_moi'] * 60 / tg, 1)
+            print(f"  [{co0 + xong}/{tong_x}] tải mới {kq['xml_moi']} XML · {conc} luồng · ~{kq['xml_moi'] * 60 / tg:.0f} HĐ/phút"
+                  + (f" · còn ~{con_phut:.0f} phút" if xong < len(can) else ""))
             if n429:  # cổng chặn -> chậm lại: 1 luồng, giãn nhịp gấp đôi, nghỉ
+                tran = max(2, conc - 1) if conc > 2 else 2
                 conc, gian, ok_lien = 1, min(gian * 2, 6000), 0
                 nghi = 15 + min(n429, 20) * 2
                 print(f"  cổng báo quá tải ({n429} lần 429) -> 1 luồng, nghỉ {gian / 1000:.1f}s giữa các lần, chờ {nghi}s")
@@ -700,7 +714,7 @@ def run(a, pwd):
                 ok_lien += 1
                 if ok_lien >= 2:  # 2 lô liền không bị chặn -> tăng tốc từ từ
                     gian = max(300, int(gian * 0.7))
-                    conc = min(4, conc + 1)
+                    conc = min(tran, conc + 1)
                     ok_lien = 0
         n_kx = sum(1 for it in can if it.get("_st") in (500, 404, 400) and it.get("ttxly") == 6)
         if n_kx:
@@ -762,26 +776,28 @@ def run(a, pwd):
             if can_ct:
                 print(f"Lấy mã tra cứu HĐ gốc: {len(can_ct)} hóa đơn mới nhất"
                       + (f" (còn {con_ct} HĐ lấy dần ở các lần tải sau)" if con_ct else ""))
-            in_mau = True
+            n_tk = 0
             for j, it in enumerate(can_ct, 1):
                 kiem_tra()
                 tien_do(w_q + (1 - w_q) * 0.95, f"Lấy mã tra cứu {j}/{len(can_ct)}")
                 body, st = c.detail(it)
                 if body:
                     open(os.path.join(ct_dir, ten_j(it)), "w", encoding="utf-8").write(body)
-                    if in_mau:  # ghi mẫu vào nhật ký để dò thêm nhà cung cấp
-                        in_mau = False
-                        try:
-                            jj = json.loads(body)
-                            print("  mẫu chi tiết – các trường:", ", ".join(list(jj)[:60]))
-                            for kk, vv in jj.items():
-                                if "ttkhac" in kk.lower() and vv:
-                                    print(f"  {kk}: {json.dumps(vv, ensure_ascii=False)[:600]}")
-                        except Exception:
-                            pass
+                    try:  # ghi vài mẫu 'thông tin khác' vào nhật ký để dò thêm nhà cung cấp
+                        jj = json.loads(body)
+                        tk = {kk: vv for kk, vv in jj.items() if "ttkhac" in kk.lower() and vv}
+                        if tk:
+                            n_tk += 1
+                            if n_tk <= 3:
+                                print(f"  mẫu thông tin khác ({it.get('nbmst')} {it.get('khhdon')} số {it.get('shdon')}): "
+                                      + json.dumps(tk, ensure_ascii=False)[:800])
+                    except Exception:
+                        pass
                 elif st not in (429,):
                     open(os.path.join(ct_dir, ten_j(it)), "w", encoding="utf-8").write("{}")
                 time.sleep(0.8)
+            if can_ct:
+                print(f"  {n_tk}/{len(can_ct)} HĐ có 'thông tin khác' (mã tra cứu) trong chi tiết trên cổng")
         bk = os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx")
         tien_do(0.99, "Lập bảng kê hàng hóa")
         if kq["xml_moi"] or not os.path.exists(bk) or not thieu:

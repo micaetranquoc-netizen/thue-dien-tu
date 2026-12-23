@@ -145,7 +145,7 @@ class Dvc:
             msg = " | ".join(t.strip() for t in loi.all_inner_texts() if t.strip())[:200]
             print(f"   chưa vào được: {msg or p.url}")
             if msg and ("mật khẩu" in msg.lower() or "tài khoản" in msg.lower()) and "captcha" not in msg.lower():
-                raise RuntimeError(f"Sai tài khoản/mật khẩu dichvucong: {msg}")
+                raise RuntimeError(f"Sai tài khoản/mật khẩu thuế điện tử (tài khoản {user}): {msg} – vào Quản lý tài khoản, bấm Sửa MST này, nhập lại mật khẩu eTax (thử đăng nhập tay trên thuedientu.gdt.gov.vn trước; cổng khóa tài khoản nếu sai nhiều lần)")
         p.goto(BASE + "login", wait_until="domcontentloaded")
         self.nho_nguoi_dung("Không tự đăng nhập được dichvucong.gdt.gov.vn. Hãy đăng nhập bằng tay.")
         self.chon_mst(user)

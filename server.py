@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.0.8"
+VERSION = "2.0.9"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -59,13 +59,14 @@ def save_cfg(c):
 
 
 def set_pw(kind, user, pw):
+    pw = (pw or "").strip()  # dán mật khẩu hay dính khoảng trắng/xuống dòng
     if pw:
         keyring.set_password(APP, f"{kind}:{user}", pw)
 
 
 def get_pw(kind, user):
     try:
-        return keyring.get_password(APP, f"{kind}:{user}") or ""
+        return (keyring.get_password(APP, f"{kind}:{user}") or "").strip()
     except Exception:
         return ""
 

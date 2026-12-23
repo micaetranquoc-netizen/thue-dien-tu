@@ -123,14 +123,20 @@ class Dvc:
                 self.chon_doi_tuong(user)
                 modal = p.locator("#modalLdap")
                 modal.locator("input[name='tenDN']").wait_for(state="visible", timeout=10000)
-                modal.locator("input[name='tenDN']").fill(user)
-                modal.locator("input[name='matKhau']").fill(pwd)
+                o_tk, o_mk = modal.locator("input[name='tenDN']"), modal.locator("input[name='matKhau']")
+                o_tk.fill(user)
+                o_mk.fill(pwd)
                 img = modal.locator("#image-capt")
                 p.wait_for_function("()=>{const i=document.querySelector('#image-capt');"
                                     "return i && i.complete && i.naturalWidth>0}", timeout=10000)
                 code = self.ocr_img(img)
                 modal.locator("input[name='captcha']").fill(code)
                 print(f"Lần {i + 1}: captcha {code}")
+                # Edge có thể tự điền mật khẩu cũ đã lưu -> kiểm tra lại ngay trước khi bấm
+                if o_tk.input_value() != user or o_mk.input_value() != pwd:
+                    print("   ô đăng nhập bị trình duyệt tự điền khác -> điền lại")
+                    o_tk.fill(user)
+                    o_mk.fill(pwd)
                 btn = modal.locator("button:has-text('Đăng nhập'), button[type=submit]").last
                 btn.click()
                 p.wait_for_timeout(3500)
@@ -145,9 +151,19 @@ class Dvc:
             msg = " | ".join(t.strip() for t in loi.all_inner_texts() if t.strip())[:200]
             print(f"   chưa vào được: {msg or p.url}")
             if msg and ("mật khẩu" in msg.lower() or "tài khoản" in msg.lower()) and "captcha" not in msg.lower():
-                raise RuntimeError(f"Sai tài khoản/mật khẩu thuế điện tử (tài khoản {user}): {msg} – vào Quản lý tài khoản, bấm Sửa MST này, nhập lại mật khẩu eTax (thử đăng nhập tay trên thuedientu.gdt.gov.vn trước; cổng khóa tài khoản nếu sai nhiều lần)")
+                ghi = []
+                if pwd != pwd.strip():
+                    ghi.append("có khoảng trắng ở đầu/cuối")
+                if re.search(r"[^\x00-\x7f]", pwd):
+                    ghi.append("có chữ có dấu (bộ gõ Unikey/EVKey đang bật khi nhập?)")
+                print(f"   tài khoản dùng: {user} · mật khẩu đã lưu dài {len(pwd)} ký tự"
+                      + (" · " + ", ".join(ghi) if ghi else ""))
+                print("   -> không thử lại để tránh cổng khóa tài khoản. Chuyển sang ĐĂNG NHẬP TAY.")
+                break
         p.goto(BASE + "login", wait_until="domcontentloaded")
-        self.nho_nguoi_dung("Không tự đăng nhập được dichvucong.gdt.gov.vn. Hãy đăng nhập bằng tay.")
+        self.nho_nguoi_dung(f"Không tự đăng nhập được dichvucong.gdt.gov.vn (tài khoản {user}). Hãy đăng nhập bằng tay "
+                            "trên cửa sổ Edge (chọn 'Đăng nhập bằng tài khoản Thuế điện tử' -> Doanh nghiệp). "
+                            "App giữ phiên đăng nhập, lần sau tự vào. Nếu đăng nhập tay được thì sửa lại mật khẩu eTax trong Quản lý tài khoản.")
         self.chon_mst(user)
         if not self.da_dang_nhap():
             raise RuntimeError("Chưa đăng nhập được dichvucong.gdt.gov.vn")

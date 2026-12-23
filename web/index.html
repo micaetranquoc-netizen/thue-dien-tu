@@ -236,11 +236,11 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
   <div class="grid2">
     <label class="f">Mã số thuế *<input id="aMst"></label>
     <label class="f">Tên công ty<input id="aTen"></label>
-    <label class="f">Mật khẩu hoadondientu.gdt.gov.vn<input id="aHdPw" type="password" placeholder="để trống = giữ nguyên"></label>
+    <label class="f">Mật khẩu hoadondientu.gdt.gov.vn<input id="aHdPw" type="text" autocomplete="off" spellcheck="false" lang="en" placeholder="để trống = giữ nguyên"></label>
     <label class="f">Tài khoản eTax (thuedientu)<input id="aEtax" placeholder="mặc định: MST-QL"></label>
-    <label class="f">Mật khẩu eTax<input id="aEtaxPw" type="password" placeholder="để trống = giữ nguyên"></label>
+    <label class="f">Mật khẩu eTax<input id="aEtaxPw" type="text" autocomplete="off" spellcheck="false" lang="en" placeholder="để trống = giữ nguyên"></label>
     <label class="f">Email nhận hóa đơn (để lấy PDF/XML gốc)<input id="aEmail" placeholder="vd ketoan@congty.vn"></label>
-    <label class="f">Mật khẩu ứng dụng email<input id="aEmailPw" type="password" placeholder="Gmail: tạo 'Mật khẩu ứng dụng' 16 ký tự"></label>
+    <label class="f">Mật khẩu ứng dụng email<input id="aEmailPw" type="text" autocomplete="off" spellcheck="false" lang="en" placeholder="Gmail: tạo 'Mật khẩu ứng dụng' 16 ký tự"></label>
   </div>
   <div class="tool"><button class="btn g" onclick="saveAcc()">Lưu</button>
     <button class="btn" onclick="resetAccForm()">Làm mới</button><span class="sp"></span>
@@ -386,7 +386,8 @@ function renderAcc(){$('#accTbl').innerHTML='<tr><th>MST</th><th>Tên</th><th>TK
   <td><a onclick="editAcc('${a.mst}')">Sửa</a> · <a onclick="delAcc('${a.mst}')" style="color:#c62828">Xóa</a></td></tr>`).join('')}
 function resetAccForm(){EDIT=null;['aMst','aTen','aHdPw','aEtax','aEtaxPw','aEmail','aEmailPw'].forEach(i=>$('#'+i).value='');$('#accFormTitle').textContent='Thêm MST'}
 function editAcc(m){const a=CFG.accounts.find(x=>x.mst==m);EDIT=m;$('#aMst').value=a.mst;$('#aTen').value=a.ten||'';$('#aEtax').value=a.etax_user;$('#aEmail').value=a.email||'';
-  $('#aHdPw').value=$('#aEtaxPw').value=$('#aEmailPw').value='';$('#accFormTitle').textContent='Sửa '+m}
+  $('#aHdPw').value=$('#aEtaxPw').value=$('#aEmailPw').value='';$('#accFormTitle').textContent='Sửa '+m;
+  api('/api/account/pw',{method:'POST',body:{mst:m}}).then(r=>r.json()).then(r=>{if(EDIT!=m)return;$('#aHdPw').value=r.hd||'';$('#aEtaxPw').value=r.etax||'';$('#aEmailPw').value=r.email||''}).catch(()=>{})}
 async function saveAcc(){const mst=$('#aMst').value.trim();if(!mst)return alert('Nhập MST');
   await api('/api/account',{method:'POST',body:{old_mst:EDIT,mst,ten:$('#aTen').value,hd_pw:$('#aHdPw').value,etax_user:$('#aEtax').value,etax_pw:$('#aEtaxPw').value,email:$('#aEmail').value,email_pw:$('#aEmailPw').value}});
   SEL=[mst];await loadCfg();renderAcc();resetAccForm();$('#accHint').classList.add('hide')}

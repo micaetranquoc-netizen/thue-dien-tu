@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.0.9"
+VERSION = "2.1.0"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -96,6 +96,19 @@ def api_config():
              "co_mk_etax": bool(get_pw("etax", a.get("etax_user", ""))),
              "co_mk_email": bool(a.get("email") and get_pw("email", a["email"]))} for a in c["accounts"]]
     return jsonify({"accounts": accs, "out": c.get("out") or DEFAULT_OUT, "version": VERSION})
+
+
+@app.post("/api/account/pw")
+def api_account_pw():  # hiện mật khẩu đã lưu trong form Sửa (POST JSON: trang web lạ không gọi được)
+    if (request.remote_addr not in ("127.0.0.1", "::1") or not request.is_json
+            or request.host.split(":")[0] not in ("127.0.0.1", "localhost")):
+        abort(403)
+    mst = (request.json or {}).get("mst", "")
+    a = next((x for x in load_cfg()["accounts"] if x["mst"] == mst), None)
+    if not a:
+        abort(404)
+    return jsonify(hd=get_pw("hd", mst), etax=get_pw("etax", a.get("etax_user", "")),
+                   email=get_pw("email", a["email"]) if a.get("email") else "")
 
 
 @app.post("/api/account")

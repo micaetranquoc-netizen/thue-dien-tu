@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -1430,10 +1430,17 @@ def api_export():
     if tong and d["rows"]:  # dòng TỔNG CỘNG cuối bảng (công thức SUM)
         n = ws.max_row
         ws.append([])
-        ws.cell(row=n + 1, column=1, value=f"TỔNG CỘNG ({len(d['rows'])} dòng)")
+        so_bo = sum(r.get("trang_thai") == "Bị thay thế" for r in d["rows"]) if d.get("bo_tt") else 0
+        cot_tt = next((get_column_letter(i) for i, c in enumerate(d["cols"], 1) if c[0] == "trang_thai"), None)
+        ws.cell(row=n + 1, column=1, value=f"TỔNG CỘNG ({len(d['rows']) - so_bo} dòng"
+                + (f", không cộng {so_bo} HĐ bị thay thế)" if so_bo else ")"))
         for i in tong:
             L = get_column_letter(i)
-            ws.cell(row=n + 1, column=i, value=f"=SUBTOTAL(9,{L}2:{L}{n})")
+            ct = f"=SUBTOTAL(9,{L}2:{L}{n})"
+            if so_bo and cot_tt:  # trừ HĐ bị thay thế, vẫn chạy đúng khi lọc trong Excel
+                ct += (f"-SUMPRODUCT(SUBTOTAL(9,OFFSET({L}2,ROW({L}2:{L}{n})-ROW({L}2),0))"
+                       f"*({cot_tt}2:{cot_tt}{n}=\"Bị thay thế\"))")
+            ws.cell(row=n + 1, column=i, value=ct)
         for cell in ws[n + 1]:
             cell.font = Font(bold=True, color="0D3C84")
             cell.fill = PatternFill("solid", fgColor="EEF4FF")

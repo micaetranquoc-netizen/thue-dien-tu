@@ -419,6 +419,7 @@ function grid(id,cols,rows,title){
   draw(id);
   if(!SEL.length)$('#'+id+'_c').innerHTML='<b style="color:#c62828">⚠ Chưa chọn MST – bấm ô "1. Mã số thuế" ở trên để tích chọn.</b>';
   else if(!rows.length)$('#'+id+'_c').innerHTML='<b style="color:#c62828">Chưa có dữ liệu – bấm nút tải màu xanh (hoặc tab "Tải dữ liệu"), hoặc bỏ tích "Lọc bảng theo ngày".</b>'}
+const tinhTong=(id,r)=>{if(id!='gHd')return r;const t=r.filter(x=>x.trang_thai!='Bị thay thế');return t.length?t:r};
 function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every((col,i)=>{const f=(st.f[i]||'').toLowerCase();if(!f)return true;
     const v=String(col.v?col.v(row):row[col.k]??'').toLowerCase();return col.opts?v==f:v.includes(f)}));
   if(st.sort){const[i,d]=st.sort,k=c[i].k;r=[...r].sort((a,b)=>{const x=a[k]??'',y=b[k]??'';return (typeof x=='number'&&typeof y=='number'?x-y:String(x).localeCompare(String(y)))*d})}
@@ -427,11 +428,13 @@ function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every(
   const show=st.ps?r.slice(st.page*st.ps,(st.page+1)*st.ps):r;
   $('#'+id+'_pg').textContent=` ${st.page+1}/${pages} `;
   $$('#'+id+' .ps').forEach(b=>b.classList.toggle('b',+b.dataset.n==st.ps));
-  const sums=c.map(col=>col.sum?r.reduce((s,x)=>s+(+x[col.k]||0),0):null);
+  // dòng tổng bảng Hóa đơn không cộng HĐ bị thay thế (đã có HĐ thay thế); nếu đang lọc riêng loại này thì vẫn cộng
+  const rt=tinhTong(id,r),nBo=r.length-rt.length;
+  const sums=c.map(col=>col.sum?rt.reduce((s,x)=>s+(+x[col.k]||0),0):null);
   $('#'+id+' tbody').innerHTML=(()=>{let f=sums.findIndex(x=>x!=null);if(f<1)f=c.length;
-      const don=id=='gHd'?'hóa đơn':'dòng',kq={};if(id=='gHd')r.forEach(x=>{if(x.kq)kq[x.kq]=(kq[x.kq]||0)+1;if(x.mau){const t=x.lq_loai+' khác kỳ';kq[t]=(kq[t]||0)+1}});
-      const ct=Object.entries(kq).map(([k,n])=>`${k}: ${n}`).join(' · ');
-      return '<tr class="sumrow"><td colspan="'+f+'" style="text-align:left">TỔNG CỘNG'+(st.ky||'')+': '+r.length.toLocaleString('vi-VN')+' '+don+(ct?' <span style="font-weight:400;color:#555">('+ct+')</span>':'')+'</td>'+
+      const don=id=='gHd'?'hóa đơn':'dòng',kq={};if(id=='gHd')rt.forEach(x=>{if(x.kq)kq[x.kq]=(kq[x.kq]||0)+1;if(x.mau){const t=x.lq_loai+' khác kỳ';kq[t]=(kq[t]||0)+1}});
+      const ct=Object.entries(kq).map(([k,n])=>`${k}: ${n}`).concat(nBo?[`<b style="color:#c62828">Không cộng ${nBo} HĐ bị thay thế</b>`]:[]).join(' · ');
+      return '<tr class="sumrow"><td colspan="'+f+'" style="text-align:left">TỔNG CỘNG'+(st.ky||'')+': '+rt.length.toLocaleString('vi-VN')+' '+don+(ct?' <span style="font-weight:400;color:#555">('+ct+')</span>':'')+'</td>'+
         c.slice(f).map((col,j)=>`<td class="n">${sums[f+j]!=null?fmt(sums[f+j]):''}</td>`).join('')+'</tr>'})()+show.map(row=>'<tr'+(row.mau?' class="'+row.mau+'"':'')+'>'+c.map(col=>{const v=col.r?col.r(row):fmt(row[col.k]);
      return `<td class="${typeof row[col.k]=='number'?'n':''}" title="${String(row[col.k]??'').replace(/"/g,'')}">${v}</td>`}).join('')+'</tr>').join('');
   {const t=$('#'+id+' thead tr').offsetHeight,fl=$('#'+id+' tr.flt');fl.querySelectorAll('th').forEach(x=>x.style.top=t+'px');$$('#'+id+' .sumrow td').forEach(x=>x.style.top=(t+fl.offsetHeight)+'px')}
@@ -439,13 +442,13 @@ function draw(id){const st=GRIDS[id],c=st.cols;let r=st.all.filter(row=>c.every(
 async function exportGrid(k){const id={hd:'gHd',bk:'gBk',tk:'gTk',gnt:'gGnt',tq:'gTq',cb:'gCb'}[k],st=GRIDS[id];if(!st)return;
   const cc=st.cols.filter(c=>!c.noexp).concat(st.extra||[]),cols=cc.map(c=>[c.k,(c.xt||c.t)+(c.s?' '+c.s:'')]);
   const rows=cc.some(c=>c.xl)?st.view.map(r=>{const o={...r};cc.forEach(c=>{if(c.xl)o[c.k]=c.xl(r)});return o}):st.view;
-  xuatExcel(st.title,cols,rows,cc.filter(c=>c.sum).map(c=>c.k))}
+  xuatExcel(st.title,cols,rows,cc.filter(c=>c.sum).map(c=>c.k),tinhTong(id,st.view).length<st.view.length)}
 async function pdfHd(ps,open){toast(`Đang tạo ${ps.length} PDF…`);
   const r=await (await api('/api/inv/pdf',{method:'POST',body:{paths:ps.map(decodeURIComponent),open}})).json();
   xoaCache();toast(`Đã tạo ${r.ok} PDF`+(r.loi&&r.loi.length?` – lỗi ${r.loi.length}: ${r.loi[0]}`:''));if(r.ok)loadHd()}
 function xemHd(p){$('#hdFrame').src='/api/inv/view?path='+p;$('#hdXemPdf').onclick=()=>pdfHd([p],1);$('#mHd').classList.add('on')}
 const moUrl=u=>api('/api/openurl',{method:'POST',body:{url:u}});
-async function xuatExcel(title,cols,rows,sums){const r=await (await api('/api/export',{method:'POST',body:{title,cols,rows,sums:sums||[],save:true}})).json();
+async function xuatExcel(title,cols,rows,sums,boTT){const r=await (await api('/api/export',{method:'POST',body:{title,cols,rows,sums:sums||[],bo_tt:!!boTT,save:true}})).json();
   if(r.path)toast('Đã xuất Excel: '+r.path+' (đang mở)');else alert('Xuất Excel lỗi')}
 function toast(t){let e=$('#toast');if(!e){e=document.createElement('div');e.id='toast';e.style.cssText='position:fixed;right:16px;bottom:16px;background:#1b5fbf;color:#fff;padding:10px 14px;border-radius:6px;z-index:99;max-width:600px;font-size:13px';document.body.appendChild(e)}
   e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',6000)}

@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -124,6 +124,13 @@ def api_account_save():
     mst = d["mst"].strip()
     if not mst:
         abort(400)
+    cu = next((a for a in c["accounts"] if a["mst"] == mst), None)
+    if cu and not d.get("old_mst"):  # "Thêm" trùng MST đã có: ô để trống = giữ thông tin cũ, không ghi đè mất
+        for k in ("ten", "etax_user", "email", "imap"):
+            d[k] = (d.get(k) or "").strip() or cu.get(k) or ""
+        if d.get("web") is not None:
+            co = {(w.get("url") or "").strip() for w in d["web"]}
+            d["web"] = [w for w in cu.get("web") or [] if w["url"] not in co] + d["web"]
     acc = {"mst": mst, "ten": d.get("ten", "").strip(),
            "etax_user": d.get("etax_user", "").strip() or f"{mst}-QL",
            "email": d.get("email", "").strip(), "imap": d.get("imap", "").strip()}

@@ -228,7 +228,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 <div id="jobbar" onclick="showTab('tai')"></div>
 
 <!-- Modal quản lý MST -->
-<div class="modal" id="mAcc"><div class="mbox">
+<div class="modal" id="mAcc"><div class="mbox" style="width:900px">
   <h3>Quản lý danh sách MST</h3>
   <p id="accHint" class="hide" style="background:#e8f0fe;padding:10px;border-radius:6px;margin:0 0 10px">👋 Chào mừng! Hãy thêm mã số thuế đầu tiên. Mật khẩu chỉ nhập 1 lần, được lưu an toàn trong Windows. Thêm bao nhiêu MST cũng được.</p>
   <table class="g" id="accTbl"></table>
@@ -245,7 +245,7 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
   <div style="margin:10px 0"><b>🌐 Trang hóa đơn của nhà cung cấp</b> <span class="mut">(nếu có, để lấy PDF gốc – vd trang Yamaha)</span>
     <div id="aWeb"></div><datalist id="wGoiY"></datalist><button class="btn" style="margin-top:6px" onclick="themWeb()">+ Thêm trang</button></div>
   <div class="tool"><button class="btn g" onclick="saveAcc()">Lưu</button>
-    <button class="btn" onclick="resetAccForm()">Làm mới</button><span class="sp"></span>
+    <button class="btn" onclick="resetAccForm();$('#aMst').focus()">+ Thêm MST mới</button><span class="sp"></span>
     <button class="btn" onclick="closeM('mAcc')">Đóng</button></div>
 </div></div>
 
@@ -388,21 +388,25 @@ document.addEventListener('click',e=>{if(!$('#msel').contains(e.target))$('#msel
 const tenOf=m=>(CFG.accounts.find(a=>a.mst==m)||{}).ten||'';
 
 /* ---------- modal MST ---------- */
-function openAcc(){renderAcc();resetAccForm();$('#mAcc').classList.add('on')}
+function openAcc(){renderAcc();const m=EDIT||SEL[0]||(CFG.accounts[0]||{}).mst;CFG.accounts.some(a=>a.mst==m)?editAcc(m):resetAccForm();$('#mAcc').classList.add('on')}
 function closeM(id){$('#'+id).classList.remove('on')}
 let EDIT=null;
-function renderAcc(){$('#accTbl').innerHTML='<tr><th>MST</th><th>Tên</th><th>TK eTax</th><th>MK HĐ</th><th>MK eTax</th><th>Email</th><th></th></tr>'+
-  CFG.accounts.map(a=>`<tr><td>${a.mst}</td><td>${a.ten||''}</td><td>${a.etax_user}</td><td>${a.co_mk_hd?'✔':'—'}</td><td>${a.co_mk_etax?'✔':'—'}</td><td>${a.email?(a.email+(a.co_mk_email?' ✔':' (thiếu MK)')):'—'}</td>
+function renderAcc(){$('#accTbl').innerHTML='<tr><th>MST</th><th>Tên</th><th>TK eTax</th><th>MK HĐ</th><th>MK eTax</th><th>Email</th><th>Trang NCC</th><th></th></tr>'+
+  CFG.accounts.map(a=>`<tr data-m="${a.mst}" style="cursor:pointer" onclick="if(event.target.tagName!='A')editAcc('${a.mst}')"><td>${a.mst}</td><td title="${(a.ten||'').replace(/"/g,'&quot;')}" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${a.ten||''}</td><td>${a.etax_user}</td><td>${a.co_mk_hd?'✔':'—'}</td><td>${a.co_mk_etax?'✔':'—'}</td><td title="${a.email||''}" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${a.email?((a.co_mk_email?'✔ ':'(thiếu MK) ')+a.email):'—'}</td><td title="${(a.web||[]).map(w=>w.url).join('\n')}">${(a.web||[]).length?'✔ '+a.web.length:'—'}</td>
   <td><a onclick="editAcc('${a.mst}')">Sửa</a> · <a onclick="delAcc('${a.mst}')" style="color:#c62828">Xóa</a></td></tr>`).join('')}
-function resetAccForm(){EDIT=null;['aMst','aTen','aHdPw','aEtax','aEtaxPw','aEmail','aEmailPw'].forEach(i=>$('#'+i).value='');$('#aWeb').textContent='';$('#accFormTitle').textContent='Thêm MST'}
-function editAcc(m){const a=CFG.accounts.find(x=>x.mst==m);EDIT=m;$('#aMst').value=a.mst;$('#aTen').value=a.ten||'';$('#aEtax').value=a.etax_user;$('#aEmail').value=a.email||'';
+const danhDau=()=>$$('#accTbl tr[data-m]').forEach(r=>r.style.background=r.dataset.m==EDIT?'#e3edff':'');
+function resetAccForm(){EDIT=null;danhDau();['aMst','aTen','aHdPw','aEtax','aEtaxPw','aEmail','aEmailPw'].forEach(i=>$('#'+i).value='');$('#aWeb').textContent='';$('#accFormTitle').textContent='Thêm MST'}
+function editAcc(m){const a=CFG.accounts.find(x=>x.mst==m);EDIT=m;danhDau();$('#aMst').value=a.mst;$('#aTen').value=a.ten||'';$('#aEtax').value=a.etax_user;$('#aEmail').value=a.email||'';
   $('#aHdPw').value=$('#aEtaxPw').value=$('#aEmailPw').value='';$('#accFormTitle').textContent='Sửa '+m;$('#aWeb').textContent='';(a.web||[]).forEach(w=>themWeb(w));
   api('/api/account/pw',{method:'POST',body:{mst:m}}).then(r=>r.json()).then(r=>{if(EDIT!=m)return;$('#aHdPw').value=r.hd||'';$('#aEtaxPw').value=r.etax||'';$('#aEmailPw').value=r.email||'';$$('#aWeb .wrow').forEach(d=>{const[u,,p]=d.querySelectorAll('input');if(!p.value)p.value=(r.web||{})[u.value]||''})}).catch(()=>{})}
 async function saveAcc(){const mst=$('#aMst').value.trim();if(!mst)return alert('Nhập MST');
   const j=await api('/api/account',{method:'POST',body:{web:docWeb(),old_mst:EDIT,mst,ten:$('#aTen').value,hd_pw:$('#aHdPw').value,etax_user:$('#aEtax').value,etax_pw:$('#aEtaxPw').value,email:$('#aEmail').value,email_pw:$('#aEmailPw').value}});
   if(!j.ok)return alert((await j.json().catch(()=>({}))).error||'Không lưu được');
-  SEL=[mst];await loadCfg();renderAcc();resetAccForm();$('#accHint').classList.add('hide')}
-async function delAcc(m){if(!confirm('Xóa '+m+'?'))return;await api('/api/account/'+m,{method:'DELETE'});await loadCfg();renderAcc()}
+  SEL=[mst];await loadCfg();renderAcc();editAcc(mst);$('#accHint').classList.add('hide');toast('Đã lưu '+mst)}
+// gõ MST đã có trong danh sách -> hiện lại thông tin đã lưu, giữ các trang NCC vừa nhập
+$('#aMst').onchange=()=>{const m=$('#aMst').value.trim();if(EDIT||!CFG.accounts.some(a=>a.mst==m))return;const moi=docWeb();editAcc(m);
+  const co=docWeb().map(w=>w.url);moi.filter(w=>!co.includes(w.url)).forEach(w=>themWeb(w));toast('MST này đã có – đang sửa thông tin đã lưu')};
+async function delAcc(m){if(!confirm('Xóa '+m+'?'))return;await api('/api/account/'+m,{method:'DELETE'});await loadCfg();renderAcc();EDIT==m?resetAccForm():danhDau()}
 async function setOut(){const p=prompt('Thư mục lưu kết quả:',CFG.out||'');if(p){await api('/api/out',{method:'POST',body:{out:p}});loadCfg()}}
 function openDir(){api('/api/open',{method:'POST',body:{}})}
 function openSub(sub){if(SEL.length)api('/api/open',{method:'POST',body:{path:CFG.out+'/'+SEL[0]+'/'+sub}})}

@@ -764,7 +764,7 @@ def run(a, pwd):
                     with zipfile.ZipFile(z) as zz:
                         s = b" ".join(zz.read(n) for n in zz.namelist() if n.lower().endswith(".xml")).decode("utf-8", "ignore")
                     return bool(re.search(r"<MSTTCGP>0101243150<", s)) or bool(re.search(
-                        r"<TTruong>[^<]*(tra cứu|bí mật|bảo mật|tracuu|lookup|secret)[^<]*</TTruong>\s*<KDLieu>[^<]*</KDLieu>\s*<DLieu>\s*\S", s, re.I))
+                        r"<TTruong>[^<]*(tra cứu|bí mật|bảo mật|tracuu|lookup|secret|fkey|mã tc)[^<]*</TTruong>\s*<KDLieu>[^<]*</KDLieu>\s*<DLieu>\s*\S", s, re.I))
                 except Exception:
                     return False
             can_ct = [it for it in ds if os.path.exists(os.path.join(xml_dir, ten_f(it)))

@@ -12,7 +12,7 @@ import re
 import time
 import urllib.parse
 
-from dieu_khien import DungTai, kiem_tra
+from dieu_khien import DungTai, kiem_tra, tien_do
 
 TOI_DA = 40_000_000
 
@@ -90,6 +90,55 @@ JS_TIEP = r"""() => {
   if (!e || tat(e)) return false;
   (e.querySelector('a,button') || e).setAttribute('data-hdtiep', '1'); return true }"""
 
+JS_HTML = r"""() => Object.fromEntries([...document.querySelectorAll('[data-hdmax]')].map(e => {
+  const i = e.getAttribute('data-hdmax'), h = (e.closest('tr,[role=row],li') || e).cloneNode(true);
+  h.querySelectorAll('[data-hdmax]').forEach(x => x.removeAttribute('data-hdmax')); h.removeAttribute('data-hdmax');
+  h.querySelectorAll('a[href]').forEach(a => { a.setAttribute('href', new URL(a.getAttribute('href'), document.baseURI).href) });
+  return [i, h.outerHTML] }))"""
+
+# tải song song ngay trong trang (dùng phiên đăng nhập đang có)
+JS_LAY = r"""us => Promise.all(us.map(async u => { try {
+  const c = new AbortController(), h = setTimeout(() => c.abort(), 60000);
+  const r = await fetch(u, { credentials: 'include', signal: c.signal }), b = await r.blob(); clearTimeout(h);
+  if (!r.ok || !(await b.slice(0, 5).text()).startsWith('%PDF')) return null;
+  const cd = r.headers.get('content-disposition') || '', m = /filename="?([^";]+)/i.exec(cd);
+  const s = await new Promise(k => { const f = new FileReader(); f.onload = () => k(f.result.split(',')[1]); f.readAsDataURL(b) });
+  return [s, m ? m[1] : ''] } catch (e) { return null } }))"""
+SONG_SONG = 4
+
+
+def _manh(html):
+    """Cắt HTML 1 dòng thành các mảnh giá trị (mã, số, tham số…) theo thứ tự."""
+    return re.findall(r"[\w\-.%+=/:]+|[^\w\s]", html.replace("&amp;", "&"))
+
+
+def suy_link(mau, html):
+    """mau: [(html dòng, link PDF đã tải)] của ≥2 dòng. Trả link PDF cho dòng `html`, hoặc None nếu không suy ra chắc chắn."""
+    if len(mau) < 2:
+        return None
+    (h1, u1), (h2, u2) = mau[-2], mau[-1]
+    a, b, c = _manh(h1), _manh(h2), _manh(html)
+    if not (len(a) == len(b) == len(c)) or u1 == u2:
+        return None
+    ds = sorted({(x, y, z) for x, y, z in zip(a, b, c) if x != y and x in u1 and y in u2}, key=lambda t: -len(t[0]))
+
+    # thay dần từng mảnh khác nhau (dài trước) bằng dấu giữ chỗ tới khi hai link thành cùng một khuôn
+    dung = []
+    for n, t in enumerate(ds):
+        if u1 == u2:
+            break
+        v1, v2 = u1.replace(t[0], chr(0xE000 + n)), u2.replace(t[1], chr(0xE000 + n))
+        if v1 == u1 or v1.count(chr(0xE000 + n)) != v2.count(chr(0xE000 + n)):
+            continue  # số lần xuất hiện khác nhau -> mảnh trùng ngẫu nhiên
+        u1, u2 = v1, v2
+        dung.append((chr(0xE000 + n), t[2]))
+    if u1 != u2 or not dung:
+        return None
+    for o, v in dung:
+        u1 = u1.replace(o, v)
+    return u1
+
+
 HD = ("1. Đăng nhập, mở danh sách hóa đơn cần lấy.\n"
       "2. Bấm tải PDF thử 1 hóa đơn trong danh sách.\n"
       "3. Bấm “Tải tất cả” – app tự làm các dòng còn lại.")
@@ -104,6 +153,8 @@ class PhienWeb:
         self.dem, self.tong_bat, self.dung, self.chay = 0, 0, False, False
         self.bam_hash = set(re.findall(r"_([0-9a-f]{10})\.\w+$", "\n".join(os.listdir(luu)), re.M))
         self.ctx = None
+        self.url_pdf = ""
+        self.treo = []  # PDF thấy qua mạng nhưng chưa đọc được: chờ xem có tự tải về không, không thì mới tải lại
 
     # ---------- bắt file ----------
     def _giu(self, b, ten=""):
@@ -136,22 +187,38 @@ class PhienWeb:
     def _nghe(self, resp):
         try:
             hd = resp.headers or {}
-            ct, cd = hd.get("content-type", "").lower(), hd.get("content-disposition", "").lower()
+            cd0 = hd.get("content-disposition", "")
+            ct, cd = hd.get("content-type", "").lower(), cd0.lower()
             if not ("application/pdf" in ct or "application/zip" in ct or re.search(r"\.(pdf|xml|zip)", cd)):
                 return
             try:
                 b = resp.body()
             except Exception:
                 b = b""
-            if b[:4] != b"%PDF" and "pdf" in ct + cd and resp.request.method == "GET":  # trình xem PDF giữ mất nội dung -> tải lại
-                b = self.ctx.request.get(resp.url, timeout=30000).body()
-            m = re.search(r'filename="?([^";]+)', cd)
-            self._giu(b, m.group(1) if m else resp.url.split("?")[0].rsplit("/", 1)[-1])
+            m = re.search(r'filename="?([^";]+)', cd0, re.I)
+            ten = m.group(1) if m else resp.url.split("?")[0].rsplit("/", 1)[-1]
+            if "pdf" in ct + cd and resp.request.method == "GET":
+                self.url_pdf = resp.url
+            if b[:4] != b"%PDF" and "pdf" in ct + cd:
+                if resp.request.method == "GET":
+                    self.treo.append((time.time(), resp.url, ten))
+                return
+            self._giu(b, ten)
         except Exception:
             pass
 
+    def _xu_ly_treo(self):
+        """Trình xem PDF giữ mất nội dung và sau 3 giây vẫn không có file tải về -> tự tải lại 1 lần."""
+        while self.treo and time.time() - self.treo[0][0] > 3:
+            _, url, ten = self.treo.pop(0)
+            try:
+                self._giu(self.ctx.request.get(url, timeout=30000).body(), ten)
+            except Exception:
+                pass
+
     def _tai_ve(self, dl):
         try:
+            self.treo = []  # chính file này đang được tải về
             self._giu(open(dl.path(), "rb").read(), dl.suggested_filename or "")
         except Exception:
             pass
@@ -266,6 +333,7 @@ class PhienWeb:
                 cu = None
                 while self.ctx.pages:
                     kiem_tra()
+                    self._xu_ly_treo()
                     while self.lenh:
                         k, pg = self.lenh.pop(0)
                         if k == "xong":
@@ -284,7 +352,12 @@ class PhienWeb:
                             self._dang_nhap(x)
                         except Exception:
                             pass
-                    self.ctx.pages[-1].wait_for_timeout(300)
+                    try:
+                        self.ctx.pages[0].wait_for_timeout(300)
+                    except Exception:  # tab phụ tự đóng sau khi tải -> vẫn làm tiếp ở tab còn lại
+                        if not self.ctx.pages:
+                            break
+                        time.sleep(0.1)
             except DungTai:
                 self.log("Đã dừng – ghép các file lấy được")
             except Exception as e:
@@ -306,6 +379,7 @@ class PhienWeb:
             if self.dung:
                 return False
             kiem_tra()
+            self._xu_ly_treo()
             p.wait_for_timeout(200)
         return self.tong_bat > n0
 
@@ -318,6 +392,7 @@ class PhienWeb:
         m = {k: mau[0][k] for k in ("bang", "the_hang", "duong", "the")} if mau else None
         self.chay, self.dung = True, False
         ok = bo = loi = 0
+        hoc = []
         try:
             f, ds = None, []
             for m, mau in ([(m, mau)] if mau else []) + [(None, None)]:  # mẫu đã học trước, rồi tự nhận nút có chữ PDF
@@ -338,7 +413,11 @@ class PhienWeb:
                 return
             for so_trang in range(1, 501):
                 self.log(f"Trang {so_trang}: {len(ds)} dòng")
-                lien = 0
+                lien, nhanh = 0, {}
+                try:
+                    html = f.evaluate(JS_HTML)
+                except Exception:
+                    html = {}
                 for i, chu in enumerate(ds):
                     kiem_tra()
                     if self.dung:
@@ -346,9 +425,22 @@ class PhienWeb:
                     if self.da_co(chu):
                         bo += 1
                         continue
+                    tien_do((i + 1) / len(ds), f"Trang nhà cung cấp: trang {so_trang}, dòng {i + 1}/{len(ds)} · đã tải {ok} · đã có sẵn {bo}"
+                            + (f" · lỗi {loi}" if loi else ""))
                     self._noi(f"Trang {so_trang}: dòng {i + 1}/{len(ds)}\nĐã tải {ok} · đã có sẵn {bo} · lỗi {loi}")
+                    if i not in nhanh and len(hoc) >= 2:  # đã biết khuôn link -> tải nhiều HĐ cùng lúc
+                        lo = [j for j in range(i, len(ds)) if j not in nhanh and not self.da_co(ds[j])][:SONG_SONG]
+                        nhanh.update(self._tai_nhanh(f, {j: suy_link(hoc, html.get(str(j), "")) for j in lo}))
+                        if not any(nhanh[j] for j in lo):
+                            hoc = []  # khuôn không đúng -> quay lại bấm từng dòng
+                    if nhanh.get(i):
+                        ok, lien = ok + 1, 0
+                        continue
+                    self.url_pdf = ""
                     if self._mot_dong(trang, f, m, i, mau):
                         ok, lien = ok + 1, 0
+                        if self.url_pdf and html.get(str(i)):
+                            hoc = (hoc + [(html[str(i)], self.url_pdf)])[-2:]
                     else:
                         loi, lien = loi + 1, lien + 1
                         self.log(f"  – không lấy được: {chu[:90]}")
@@ -363,8 +455,25 @@ class PhienWeb:
             self.chay = False
             self.bam = []
         self.log(f"Tải tất cả: {ok} file, {bo} HĐ đã có PDF gốc nên bỏ qua" + (f", {loi} dòng lỗi" if loi else ""))
+        tien_do(1, f"Đã tải {ok} HĐ từ trang nhà cung cấp – bấm “Xong” trên cửa sổ Edge để ghép")
         self._noi(f"Xong: tải {ok} · đã có sẵn {bo} · lỗi {loi}.\nBấm “Xong” để ghép vào danh sách hóa đơn.")
         trang.wait_for_timeout(2500)
+
+    def _tai_nhanh(self, f, links):
+        kq = {j: False for j in links}
+        co = [(j, u) for j, u in links.items() if u]
+        if not co:
+            return kq
+        try:
+            ra = f.evaluate(JS_LAY, [u for _, u in co])
+        except Exception:
+            return kq
+        for (j, u), x in zip(co, ra):
+            if x:
+                self._giu(base64.b64decode(x[0]), x[1] or u.split("?")[0].rsplit("/", 1)[-1])
+                kq[j] = True
+        self.treo = []
+        return kq
 
     def _mot_dong(self, p, f, m, i, mau):
         n0, cac_trang = self.tong_bat, list(self.ctx.pages)

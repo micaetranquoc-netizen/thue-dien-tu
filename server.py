@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.2.1"
+VERSION = "2.2.2"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -484,7 +484,7 @@ def xml_meta(zp):
     except OSError:
         return {}
     _meta_load()
-    if _META.get(zp, (None,))[0] == mt and _META[zp][1].get("_v") == 4:
+    if _META.get(zp, (None,))[0] == mt and _META[zp][1].get("_v") == 5:
         return _META[zp][1]
     _META_BAN[0] = True
     m = {}
@@ -507,10 +507,9 @@ def xml_meta(zp):
                 v = (_first(e, "DLieu") or "").strip()
                 if not v:
                     continue
-                if v.lower().startswith("http") and not link:
-                    link = v
-                elif re.search(r"tra c[ứu]u|tracuu|matc|mã tc|ma tc|bảo mật|bao mat|bí mật|bi mat|mật mã|fkey|search|lookup|secret|mã nhận|transaction|reservation", k) \
-                        and not ma and len(v) < 80:
+                if _la_link(k, v):
+                    link = link or _la_link(k, v)
+                elif MA_TC.search(k) and not ma and len(v) < 80:
                     ma = v
             if not link:
                 for e in r.iter():
@@ -530,7 +529,7 @@ def xml_meta(zp):
                         link = mm[1] if mm[1].lower().startswith("http") else "https://" + mm[1]
             if not link and tc == "0105987432":  # EasyInvoice: trang riêng của từng người bán
                 link_ncc = f"http://{_first(r, 'MST')}hd.easyinvoice.vn"
-            m.update(ma_tc=ma, link_tc=link or link_ncc, link_rieng=bool(link))
+            m.update(ma_tc=ma, link_tc=link or link_ncc, link_rieng=_rieng(link))
             items = list(r.iter("HHDVu"))
             if items:
                 def ten(it):
@@ -569,9 +568,26 @@ def xml_meta(zp):
                 m["xml_mst_mua"] = _first(nm, "MST")
     except Exception:
         pass
-    m["_v"] = 4
+    m["_v"] = 5
     _META[zp] = (mt, m)
     return m
+
+
+MA_TC = re.compile(r"tra c[ứu]u|tracuu|matc|mã tc|ma tc|bảo mật|bao mat|bí mật|bi mat|mật mã|fkey|search|lookup|secret|mã nhận|transaction|reservation")
+
+
+def _la_link(ten, v):
+    """Link tra cứu, kể cả khi NCC chỉ ghi tên miền (vd PortalLink = tracuu.easyinvoice.vn)."""
+    if v.lower().startswith("http"):
+        return v
+    if re.search(r"link|portal|website|url|trang|tra c[ứu]u|tracuu", ten) and re.fullmatch(r"([a-z0-9-]+\.)+[a-z]{2,}(/\S*)?", v, re.I) and "@" not in v:
+        return "https://" + v
+    return ""
+
+
+def _rieng(link):
+    """Link riêng của 1 hóa đơn (có đường dẫn/tham số), không phải trang chủ của NCC."""
+    return bool(re.match(r"https?://[^/]+/.*[=\d]", link or "", re.I))
 
 
 def _ma_tu_json(o):
@@ -584,9 +600,9 @@ def _ma_tu_json(o):
             t = str(x.get("ttruong") or x.get("TTruong") or "").lower()
             v = str(x.get("dlieu") or x.get("DLieu") or "").strip()
             if t and v:
-                if v.lower().startswith("http") and not link:
-                    link = v
-                elif re.search(r"tra c[ứu]u|tracuu|bí mật|bi mat|bảo mật|bao mat|secret|lookup|fkey|mã nhận|search", t) and not ma and len(v) < 80:
+                if _la_link(t, v):
+                    link = link or _la_link(t, v)
+                elif MA_TC.search(t) and not ma and len(v) < 80:
                     ma = v
             st += list(x.values())
         elif isinstance(x, list):
@@ -690,13 +706,18 @@ def nhap_goc(d):
             import web_ncc
             co = {((r.get("ky_hieu") or "")[-6:], str(r.get("so") or "").lstrip("0"))
                   for lo in ("mua", "ban") for r in invoices(mst, lo) if r.get("pdf_goc")}
+            if os.path.isdir(os.path.join(nhan, "_web")):  # file đã tải ở lần bị dừng giữa chừng
+                for f in os.listdir(os.path.join(nhan, "_web")):
+                    m = re.search(r"([CK]\d\d[A-Z][A-Z0-9]{2})_0*(\d+)(?!\d)", f, re.I)
+                    if m and f.lower().endswith(".pdf"):
+                        co.add((m[1].upper(), m[2]))
 
             def da_co(chu):
                 so = {x.lstrip("0") for x in re.findall(r"(?<![\d.,/])\d+(?![\d.,/])", chu)}
                 return any(kh in chu and s in so for kh, s in co if kh and s)
         for w in chon:
             print(f"Mở trang nhà cung cấp: {w['url']}\n  (trên cửa sổ Edge: mở danh sách hóa đơn, bấm “Tải tất cả” ở góc phải dưới; xong bấm “Xong” hoặc đóng Edge)")
-            tien_do(0.05, "Đang mở trang nhà cung cấp – thao tác trên cửa sổ Edge")
+            tien_do(0.0, "Đã mở trang nhà cung cấp – chờ bạn thao tác trên cửa sổ Edge")
             try:
                 n = web_ncc.PhienWeb(os.path.join(DATA, "profiles_web", re.sub(r"\W", "_", mst)), os.path.join(nhan, "_web"), da_co,
                                      tk=w.get("user", ""), mk=get_pw("web", _khoa_web(w)),

@@ -242,6 +242,8 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
     <label class="f">Email nhận hóa đơn (để lấy PDF/XML gốc)<input id="aEmail" placeholder="vd ketoan@congty.vn"></label>
     <label class="f">Mật khẩu ứng dụng email<input id="aEmailPw" type="text" autocomplete="off" spellcheck="false" lang="en" placeholder="Gmail: tạo 'Mật khẩu ứng dụng' 16 ký tự"></label>
   </div>
+  <div style="margin:10px 0"><b>🌐 Trang hóa đơn của nhà cung cấp</b> <span class="mut">(nếu có, để lấy PDF gốc – vd trang Yamaha)</span>
+    <div id="aWeb"></div><datalist id="wGoiY"></datalist><button class="btn" style="margin-top:6px" onclick="themWeb()">+ Thêm trang</button></div>
   <div class="tool"><button class="btn g" onclick="saveAcc()">Lưu</button>
     <button class="btn" onclick="resetAccForm()">Làm mới</button><span class="sp"></span>
     <button class="btn" onclick="closeM('mAcc')">Đóng</button></div>
@@ -266,12 +268,15 @@ table.g{border-collapse:collapse;width:100%;font-size:13px}
 
 <!-- Modal lấy HĐ gốc -->
 <div class="modal" id="mGoc"><div class="mbox" style="width:600px">
-  <h3>📧 Lấy hóa đơn gốc (PDF + XML người bán gửi)</h3>
+  <h3>📧 Lấy hóa đơn gốc (email · trang nhà cung cấp · thư mục)</h3>
   <p class="mut" style="margin-top:0">Mã tra cứu của Viettel, BKAV, EasyInvoice… thường <b>không có trong XML</b> trên cổng thuế, chỉ có trong email/PDF người bán gửi. App đọc PDF, tự nhận ra hóa đơn nào (MST + ký hiệu + số + tổng tiền) rồi gắn làm <b>PDF gốc</b>. XML người bán gửi kèm cũng được dùng bù cho HĐ cổng thuế không có XML (HĐ không mã).</p>
   <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="gEmail" checked> Đọc email <b id="gEmailTen"></b> – <input type="number" id="gNgay" value="60" style="width:60px"> ngày gần đây</label>
   <p class="mut" id="gEmailHd" style="margin:4px 0 8px 26px"></p>
   <div class="tool" style="margin:6px 0"><button class="btn" onclick="moNhan()">📂 Mở thư mục thả PDF</button><span class="mut">chép PDF/XML/ZIP hóa đơn vào đây, app tự đọc</span></div>
   <div class="tool" style="margin:6px 0"><button class="btn" onclick="chonTm()">Chọn thêm thư mục khác…</button><span class="mut" id="gTm"></span></div>
+  <div style="border-top:1px solid #e3e8f0;margin:12px 0 8px;padding-top:10px"><b>🌐 Trang hóa đơn của nhà cung cấp</b> <a href="#" onclick="closeM('mGoc');openAcc();editAcc(SEL[0]);return false" style="margin-left:8px">Gán / sửa trang</a>
+    <div id="gWebDs" style="margin:6px 0"></div>
+    <p class="mut" style="margin:0">App mở Edge và điền sẵn tài khoản. Bạn mở danh sách hóa đơn, <b>lần đầu bấm tải PDF thử 1 hóa đơn</b>, rồi bấm <b>“Tải tất cả”</b> ở góc phải dưới. Các lần sau app đã nhớ cách tải.</p></div>
   <div class="tool"><span class="sp"></span><button class="btn g" onclick="chayGoc()">Bắt đầu ghép</button><button class="btn" onclick="closeM('mGoc')">Đóng</button></div>
 </div></div>
 
@@ -389,12 +394,13 @@ let EDIT=null;
 function renderAcc(){$('#accTbl').innerHTML='<tr><th>MST</th><th>Tên</th><th>TK eTax</th><th>MK HĐ</th><th>MK eTax</th><th>Email</th><th></th></tr>'+
   CFG.accounts.map(a=>`<tr><td>${a.mst}</td><td>${a.ten||''}</td><td>${a.etax_user}</td><td>${a.co_mk_hd?'✔':'—'}</td><td>${a.co_mk_etax?'✔':'—'}</td><td>${a.email?(a.email+(a.co_mk_email?' ✔':' (thiếu MK)')):'—'}</td>
   <td><a onclick="editAcc('${a.mst}')">Sửa</a> · <a onclick="delAcc('${a.mst}')" style="color:#c62828">Xóa</a></td></tr>`).join('')}
-function resetAccForm(){EDIT=null;['aMst','aTen','aHdPw','aEtax','aEtaxPw','aEmail','aEmailPw'].forEach(i=>$('#'+i).value='');$('#accFormTitle').textContent='Thêm MST'}
+function resetAccForm(){EDIT=null;['aMst','aTen','aHdPw','aEtax','aEtaxPw','aEmail','aEmailPw'].forEach(i=>$('#'+i).value='');$('#aWeb').textContent='';$('#accFormTitle').textContent='Thêm MST'}
 function editAcc(m){const a=CFG.accounts.find(x=>x.mst==m);EDIT=m;$('#aMst').value=a.mst;$('#aTen').value=a.ten||'';$('#aEtax').value=a.etax_user;$('#aEmail').value=a.email||'';
-  $('#aHdPw').value=$('#aEtaxPw').value=$('#aEmailPw').value='';$('#accFormTitle').textContent='Sửa '+m;
-  api('/api/account/pw',{method:'POST',body:{mst:m}}).then(r=>r.json()).then(r=>{if(EDIT!=m)return;$('#aHdPw').value=r.hd||'';$('#aEtaxPw').value=r.etax||'';$('#aEmailPw').value=r.email||''}).catch(()=>{})}
+  $('#aHdPw').value=$('#aEtaxPw').value=$('#aEmailPw').value='';$('#accFormTitle').textContent='Sửa '+m;$('#aWeb').textContent='';(a.web||[]).forEach(w=>themWeb(w));
+  api('/api/account/pw',{method:'POST',body:{mst:m}}).then(r=>r.json()).then(r=>{if(EDIT!=m)return;$('#aHdPw').value=r.hd||'';$('#aEtaxPw').value=r.etax||'';$('#aEmailPw').value=r.email||'';$$('#aWeb .wrow').forEach(d=>{const[u,,p]=d.querySelectorAll('input');if(!p.value)p.value=(r.web||{})[u.value]||''})}).catch(()=>{})}
 async function saveAcc(){const mst=$('#aMst').value.trim();if(!mst)return alert('Nhập MST');
-  await api('/api/account',{method:'POST',body:{old_mst:EDIT,mst,ten:$('#aTen').value,hd_pw:$('#aHdPw').value,etax_user:$('#aEtax').value,etax_pw:$('#aEtaxPw').value,email:$('#aEmail').value,email_pw:$('#aEmailPw').value}});
+  const j=await api('/api/account',{method:'POST',body:{web:docWeb(),old_mst:EDIT,mst,ten:$('#aTen').value,hd_pw:$('#aHdPw').value,etax_user:$('#aEtax').value,etax_pw:$('#aEtaxPw').value,email:$('#aEmail').value,email_pw:$('#aEmailPw').value}});
+  if(!j.ok)return alert((await j.json().catch(()=>({}))).error||'Không lưu được');
   SEL=[mst];await loadCfg();renderAcc();resetAccForm();$('#accHint').classList.add('hide')}
 async function delAcc(m){if(!confirm('Xóa '+m+'?'))return;await api('/api/account/'+m,{method:'DELETE'});await loadCfg();renderAcc()}
 async function setOut(){const p=prompt('Thư mục lưu kết quả:',CFG.out||'');if(p){await api('/api/out',{method:'POST',body:{out:p}});loadCfg()}}
@@ -586,10 +592,21 @@ let GTM='';
 function openGoc(){if(SEL.length!=1)return alert('Chọn 1 MST');const a=CFG.accounts.find(x=>x.mst==SEL[0])||{};
   $('#gEmailTen').textContent=a.email||'(chưa cài)';$('#gEmail').checked=!!(a.email&&a.co_mk_email);$('#gEmail').disabled=!(a.email&&a.co_mk_email);
   $('#gEmailHd').innerHTML=a.email&&a.co_mk_email?'':'Vào <b>👥 Quản lý MST → Sửa</b> nhập email nhận hóa đơn + <b>mật khẩu ứng dụng</b> (Gmail: Tài khoản Google → Bảo mật → Xác minh 2 bước → Mật khẩu ứng dụng).';
-  GTM='';$('#gTm').textContent='';$('#mGoc').classList.add('on')}
+  GTM='';$('#gTm').textContent='';dsWeb();$('#mGoc').classList.add('on')}
 function moNhan(){api('/api/open',{method:'POST',body:{path:CFG.out+'/'+SEL[0]+'/HD_goc_nhan',tao:1}})}
 async function chonTm(){const r=await (await api('/api/chon_thu_muc',{method:'POST',body:{}})).json();GTM=r.path||prompt('Đường dẫn thư mục chứa PDF hóa đơn:','')||'';$('#gTm').textContent=GTM}
-async function chayGoc(){const j=await api('/api/inv/nhap',{method:'POST',body:{mst:SEL[0],email:$('#gEmail').checked,ngay:+$('#gNgay').value||60,thu_muc:GTM}});
+const WEB_NCC=['https://einvoice78.yamaha-motor.com.vn/YamahaInvoice/Index/','https://vinvoice.viettel.vn','https://www.meinvoice.vn/tra-cuu','https://tracuu.ehoadon.vn','https://tracuuhddt78.hilo.com.vn','https://einvoice.fast.com.vn','https://tracuuhoadon.vetc.com.vn','https://hoadon.pvoil.vn','https://einvoice.vietinbank.vn'];
+function dsWeb(){const b=$('#gWebDs'),l=(CFG.accounts.find(x=>x.mst==SEL[0])||{}).web||[];b.textContent='';
+  if(!l.length){b.innerHTML='<span class="mut">Chưa gán trang nào cho công ty này – bấm “Gán / sửa trang”.</span>';return}
+  l.forEach(w=>{const x=document.createElement('label');x.style.cssText='display:flex;gap:8px;align-items:center;margin:5px 0';
+    x.innerHTML='<input type="checkbox" class="gW" checked><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:380px"></b><span class="mut"></span>';
+    x.children[0].value=w.url;x.children[1].textContent=w.url.replace(/^https?:\/\//,'');x.children[1].title=w.url;x.children[2].textContent=w.user?w.user+(w.co_mk?' ✔':' (thiếu MK)'):'';b.append(x)})}
+function themWeb(w={}){const d=document.createElement('div');d.className='wrow';d.style.cssText='display:grid;grid-template-columns:2.2fr 1fr 1fr 28px;gap:6px;margin-top:6px';
+  [['url','Địa chỉ trang, vd https://einvoice78.yamaha-motor.com.vn/…'],['user','Tài khoản'],['pw','Mật khẩu']].forEach(([k,p])=>{const i=document.createElement('input');i.dataset.k=k;i.placeholder=p;i.value=w[k]||'';i.autocomplete='off';i.spellcheck=false;i.style.minWidth=0;if(k=='url')i.setAttribute('list','wGoiY');d.append(i)});
+  const x=document.createElement('button');x.className='btn';x.textContent='✕';x.title='Bỏ trang này';x.style.padding='0';x.onclick=()=>d.remove();d.append(x);$('#aWeb').append(d)}
+const docWeb=()=>$$('#aWeb .wrow').map(d=>Object.fromEntries([...d.querySelectorAll('input')].map(i=>[i.dataset.k,i.value.trim()]))).filter(w=>w.url);
+$('#wGoiY').innerHTML=WEB_NCC.map(u=>`<option value="${u}">`).join('');
+async function chayGoc(){const j=await api('/api/inv/nhap',{method:'POST',body:{mst:SEL[0],email:$('#gEmail').checked,ngay:+$('#gNgay').value||60,web:$$('.gW:checked').map(x=>x.value),thu_muc:GTM}});
   if(!j.ok)return alert((await j.json()).error||'Không chạy được');closeM('mGoc');toast('Đang lấy HĐ gốc… (xem tiến độ ở mục Tải dữ liệu)');WAS=true;poll()}
 /* ---------- xuất hàng loạt ---------- */
 function dsXuat(){const st=GRIDS.gHd;if(!st)return [];if(document.querySelector('[name=xuPham]:checked').value=='tich'){const ks=new Set($$('#gHd .hdc:checked').map(c=>c.dataset.key));return st.all.filter(r=>ks.has(r.key))}return st.view||[]}

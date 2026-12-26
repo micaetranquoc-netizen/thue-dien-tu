@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.1.2"
+VERSION = "2.2.0"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -94,8 +94,13 @@ def api_config():
     c = load_cfg()
     accs = [{**a, "co_mk_hd": bool(get_pw("hd", a["mst"])),
              "co_mk_etax": bool(get_pw("etax", a.get("etax_user", ""))),
+             "web": [{**w, "co_mk": bool(get_pw("web", _khoa_web(w)))} for w in a.get("web") or []],
              "co_mk_email": bool(a.get("email") and get_pw("email", a["email"]))} for a in c["accounts"]]
     return jsonify({"accounts": accs, "out": c.get("out") or DEFAULT_OUT, "version": VERSION})
+
+
+def _khoa_web(w):
+    return f"{w['url'].split('/')[2].lower()}|{w.get('user', '')}"
 
 
 @app.post("/api/account/pw")
@@ -108,7 +113,8 @@ def api_account_pw():  # hiện mật khẩu đã lưu trong form Sửa (POST JS
     if not a:
         abort(404)
     return jsonify(hd=get_pw("hd", mst), etax=get_pw("etax", a.get("etax_user", "")),
-                   email=get_pw("email", a["email"]) if a.get("email") else "")
+                   email=get_pw("email", a["email"]) if a.get("email") else "",
+                   web={w["url"]: get_pw("web", _khoa_web(w)) for w in a.get("web") or []})
 
 
 @app.post("/api/account")
@@ -126,6 +132,19 @@ def api_account_save():
     set_pw("hd", mst, d.get("hd_pw", ""))
     set_pw("etax", acc["etax_user"], d.get("etax_pw", ""))
     old = d.get("old_mst") or mst
+    acc["web"] = next((a.get("web") or [] for a in c["accounts"] if a["mst"] == old), [])
+    if "web" in d:  # trang hóa đơn nhà cung cấp gán cho MST này
+        acc["web"] = []
+        for w in d["web"]:
+            w = {"url": (w.get("url") or "").strip(), "user": (w.get("user") or "").strip(), "pw": w.get("pw")}
+            if w["url"] and not re.match(r"https?://", w["url"], re.I):
+                w["url"] = "https://" + w["url"]
+            if not w["url"] or w["url"] in [x["url"] for x in acc["web"]]:
+                continue
+            if not re.match(r"https?://[^/\s]+\.[^/\s]+(/\S*)?$", w["url"], re.I):
+                return jsonify(error=f"Địa chỉ trang nhà cung cấp chưa đúng: {w['url']}"), 400
+            set_pw("web", _khoa_web(w), w.pop("pw"))
+            acc["web"].append(w)
     c["accounts"] = [a for a in c["accounts"] if a["mst"] != old]
     c["accounts"].append(acc)
     c["accounts"].sort(key=lambda a: a["mst"])
@@ -659,6 +678,29 @@ def nhap_goc(d):
     os.makedirs(nhan, exist_ok=True)
     dem = {"goc": 0, "xml": 0, "da_co": 0, "khong_khop": 0}
     try:
+        chon = [w for w in acc.get("web") or [] if w["url"] in (d.get("web") or [])]
+        if chon:
+            import web_ncc
+            co = {((r.get("ky_hieu") or "")[-6:], str(r.get("so") or "").lstrip("0"))
+                  for lo in ("mua", "ban") for r in invoices(mst, lo) if r.get("pdf_goc")}
+
+            def da_co(chu):
+                so = {x.lstrip("0") for x in re.findall(r"(?<![\d.,/])\d+(?![\d.,/])", chu)}
+                return any(kh in chu and s in so for kh, s in co if kh and s)
+        for w in chon:
+            print(f"Mở trang nhà cung cấp: {w['url']}\n  (trên cửa sổ Edge: mở danh sách hóa đơn, bấm “Tải tất cả” ở góc phải dưới; xong bấm “Xong” hoặc đóng Edge)")
+            tien_do(0.05, "Đang mở trang nhà cung cấp – thao tác trên cửa sổ Edge")
+            try:
+                n = web_ncc.PhienWeb(os.path.join(DATA, "profiles_web", re.sub(r"\W", "_", mst)), os.path.join(nhan, "_web"), da_co,
+                                     tk=w.get("user", ""), mk=get_pw("web", _khoa_web(w)),
+                                     hoc_file=os.path.join(DATA, "web_hoc.json")).chay_phien(w["url"])
+                print(f"  Lấy được {n} file mới từ trang này")
+            except Exception as e:
+                print(f"❌ {w['url']}: {e}")
+                JOB.loi.append(f"{mst} trang NCC: {e}")
+            if STOP.is_set():  # bấm Dừng khi đang mở trang = thôi tải, vẫn ghép file đã lấy
+                STOP.clear()
+                break
         if d.get("email") and acc.get("email"):
             pw = get_pw("email", acc["email"])
             if not pw:
@@ -674,7 +716,7 @@ def nhap_goc(d):
                     print(f"❌ Không đọc được email: {e}")
                     JOB.loi.append(f"{mst} email: {e}")
         thu = [nhan] + ([d["thu_muc"]] if d.get("thu_muc") and os.path.isdir(d["thu_muc"]) else [])
-        for t in thu:
+        for t in thu + [x for x in (mail_dir, os.path.join(nhan, "_web")) if os.path.isdir(x)]:
             nhap_pdf.giai_zip(t)
         rows = {lo: invoices(mst, lo) for lo in ("mua", "ban")}
         tat = [(lo, r) for lo in rows for r in rows[lo]]

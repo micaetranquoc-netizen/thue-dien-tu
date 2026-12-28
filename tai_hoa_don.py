@@ -642,6 +642,12 @@ def run(a, pwd):
                       else "Không mã" if tt == 6 else "Có mã")
     for it in ds:
         it["ngay_lap"] = ngay_vn(it.get("tdlap"))
+    cn = {}
+    for it in ds:  # đếm theo MST của công ty mình: trụ sở / từng chi nhánh
+        m = str(it.get("nmmst" if a.loai == "mua" else "nbmst") or "(trống)")
+        cn[m] = cn.get(m, 0) + 1
+    if any("-" in m for m in cn):
+        print("  Theo MST trụ sở/chi nhánh: " + ", ".join(f"{m}: {n}" for m, n in sorted(cn.items())))
     thong_ke = {n: sum(1 for x in ds if x["nhom"] == n) for n in ("Có mã", "Không mã", "Máy tính tiền")}
 
     os.makedirs(a.out, exist_ok=True)
@@ -750,6 +756,8 @@ def run(a, pwd):
             print(f"  không tải được {len(ds_f)} XML – {nh}: {', '.join(ds_f[:5])}{' …' if len(ds_f) > 5 else ''}")
         if any("không mã" in nh for nh in loi_ma):
             print("  (HĐ không mã: cổng thuế thường không có file XML gốc – xem chi tiết trên cổng hoặc lấy từ người bán)")
+        # HĐ cổng không cho xuất XML (HĐ không mã, HĐ của chi nhánh…) -> lấy chi tiết từ màn hình 'Xem hóa đơn'
+        kq["ct_moi"] = lay_chi_tiet(c, ds, xml_dir, ten_f, getattr(a, "user", ""), lambda p, t: tien_do(w_q + (1 - w_q) * 0.95, t))
         # mã tra cứu HĐ gốc: XML nhiều NCC không ghi -> lấy 'thông tin khác' trong chi tiết HĐ trên cổng
         if getattr(a, "ma_tc", True) and a.loai == "mua":
             ct_dir = os.path.join(xml_dir, "detail")
@@ -800,12 +808,70 @@ def run(a, pwd):
                 print(f"  {n_tk}/{len(can_ct)} HĐ có 'thông tin khác' (mã tra cứu) trong chi tiết trên cổng")
         bk = os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx")
         tien_do(0.99, "Lập bảng kê hàng hóa")
-        if kq["xml_moi"] or not os.path.exists(bk) or not thieu:
+        if kq["xml_moi"] or kq["ct_moi"] or not os.path.exists(bk) or not thieu:
             tao_bang_ke(xml_dir, bk)
         else:
             print("Bảng kê: không có XML mới, giữ bảng kê cũ")
     in_tong_ket(kq, csv_path)
     return kq
+
+
+def lay_chi_tiet(c, ds, xml_dir, ten_f, mst, bao, toi_da=300):
+    """HĐ chưa có XML: lấy JSON chi tiết trên cổng, dựng XML riêng (thư mục chi_tiet_cong). Trả số HĐ mới."""
+    import ct_cong
+    ct_dir = os.path.join(xml_dir, "detail")
+    os.makedirs(ct_dir, exist_ok=True)
+    ten = lambda it: ten_f(it)[:-4]
+    thieu = [it for it in ds if not os.path.exists(os.path.join(xml_dir, ten_f(it)))
+             and not os.path.exists(os.path.join(xml_dir, ct_cong.THU_MUC, ten(it) + ".xml"))]
+    moi, can = 0, []
+    for it in thieu:
+        p = os.path.join(ct_dir, ten(it) + ".json")
+        try:
+            if os.path.exists(p):
+                j = json.load(open(p, encoding="utf-8"))
+                if ct_cong.luu(j, xml_dir, ten(it), ngay_vn):  # đã lấy JSON từ lần trước
+                    moi += 1
+                    continue
+                if time.time() - os.path.getmtime(p) < 7 * 86400:  # cổng không có chi tiết: 7 ngày mới thử lại
+                    continue
+        except Exception:
+            pass
+        can.append(it)
+    chi_nhanh = lambda it: "-" in str(it.get("nmmst") or "")
+    can.sort(key=lambda it: str(it.get("tdlap") or ""), reverse=True)
+    can.sort(key=lambda it: not chi_nhanh(it))  # HĐ chi nhánh trước
+    con, can = max(0, len(can) - toi_da), can[:toi_da]
+    if can:
+        print(f"Lấy chi tiết hàng hóa trên cổng cho {len(can)} HĐ không có XML ({sum(map(chi_nhanh, can))} HĐ của chi nhánh)"
+              + (f" – còn {con} HĐ lấy ở lần tải sau" if con else ""))
+    loi = {}
+    for i, it in enumerate(can, 1):
+        kiem_tra()
+        bao(i, f"Lấy chi tiết hàng hóa {i}/{len(can)}")
+        body, st = c.detail(it)
+        ok = False
+        try:
+            if body:
+                open(os.path.join(ct_dir, ten(it) + ".json"), "w", encoding="utf-8").write(body)
+                j = json.loads(body)
+                ok = ct_cong.luu(j, xml_dir, ten(it), ngay_vn)
+                if not ok:
+                    st = "không có dòng hàng (hdhhdvu)"
+            elif st not in (0, 429):
+                open(os.path.join(ct_dir, ten(it) + ".json"), "w", encoding="utf-8").write("{}")
+        except Exception as e:
+            st = type(e).__name__
+        if ok:
+            moi += 1
+        else:
+            loi.setdefault(str(st), []).append(ten(it))
+        time.sleep(0.8)
+    if moi:
+        print(f"  đã có chi tiết hàng hóa cho {moi} HĐ không có XML")
+    for st, x in loi.items():
+        print(f"  không lấy được chi tiết {len(x)} HĐ – {st}: {', '.join(x[:5])}{' …' if len(x) > 5 else ''}")
+    return moi
 
 
 def in_tong_ket(kq, csv_path=""):

@@ -49,6 +49,7 @@ def doc(path):
         "mua": {k: _t(nm, k) for k in ("Ten", "HVTNMHang", "MST", "DChi", "SDThoai", "DCTDTu", "STKNHang", "MKHang")},
         "items": items, "thue_ts": thue_ts,
         "tong": {k: _t(tt, k) for k in ("TgTCThue", "TgTThue", "TTCKTMai", "TgTTTBSo", "TgTTTBChu", "TgTPhi")},
+        "dung": _t(root, ".//NguonDung"),
         "nguoi_ky": (ky.text or "") if ky is not None else "", "ngay_ky": (tg_ky.text or "") if tg_ky is not None else "",
     }
 
@@ -101,7 +102,7 @@ def html_hd(path):
 <tr><td colspan=9>Số tiền viết bằng chữ: <i>{e(t['TgTTTBChu'])}</i></td></tr></table>
 <div class=ky><div><b>Người mua hàng</b></div><div><b>Người bán hàng</b>
 {f"<div class=sig>Ký bởi: {e(nguoi_ky)}<br>Ký ngày: {e(ngay_ky)}</div>" if nguoi_ky else ""}</div></div>
-<div class=note>Bản thể hiện do HDMAX dựng lại từ dữ liệu XML hóa đơn điện tử ({e(os.path.basename(path))}) tải từ cổng hoadondientu.gdt.gov.vn.
+<div class=note>{"Bản dựng từ màn hình Xem hóa đơn trên cổng hoadondientu.gdt.gov.vn (hóa đơn này cổng không cho xuất XML)." if d["dung"] else f"Bản thể hiện do HDMAX dựng lại từ dữ liệu XML hóa đơn điện tử ({e(os.path.basename(path))}) tải từ cổng hoadondientu.gdt.gov.vn."}
 Không phải bản PDF do nhà cung cấp dịch vụ hóa đơn phát hành; giá trị pháp lý thuộc về file XML gốc.</div>
 </div></body></html>"""
 
@@ -109,7 +110,6 @@ Không phải bản PDF do nhà cung cấp dịch vụ hóa đơn phát hành; g
 def tao_pdf(ds, out_dir):
     """ds: list đường dẫn zip/xml -> tạo PDF (Edge headless). Trả list (src, pdf|None, lỗi)."""
     from playwright.sync_api import sync_playwright
-    os.makedirs(out_dir, exist_ok=True)
     kq = []
     with sync_playwright() as pw:
         b = None
@@ -123,7 +123,9 @@ def tao_pdf(ds, out_dir):
             raise RuntimeError("Không mở được Edge để tạo PDF")
         p = b.new_page()
         for src in ds:
-            fp = os.path.join(out_dir, re.sub(r"\.(zip|xml)$", "", os.path.basename(src), flags=re.I) + ".pdf")
+            thu_muc = out_dir(src) if callable(out_dir) else out_dir
+            os.makedirs(thu_muc, exist_ok=True)
+            fp = os.path.join(thu_muc, re.sub(r"\.(zip|xml)$", "", os.path.basename(src), flags=re.I) + ".pdf")
             try:
                 if not os.path.exists(fp) or os.path.getmtime(fp) < os.path.getmtime(src):
                     p.set_content(html_hd(src).replace("background:#eee", "background:#fff"), wait_until="load")

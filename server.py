@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.2.2"
+VERSION = "2.2.3"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -899,8 +899,8 @@ def xuat_hang_loat(d):
                     if os.path.exists(dung):
                         os.remove(dung)  # đã có bản gốc -> bỏ bản dựng cũ
                     dem["pdf_goc"] += 1
-                elif f and os.path.exists(f) and not os.path.exists(dung):
-                    can_dung.append((r, f, dung))
+                elif (f or r.get("ct")) and not os.path.exists(dung):
+                    can_dung.append((r, f or r["ct"], dung))
         if bo:
             bo.dong()
             print("PDF gốc theo nhà cung cấp:")
@@ -913,7 +913,7 @@ def xuat_hang_loat(d):
                 kiem_tra()
                 lo = can_dung[j:j + 50]
                 tien_do(0.8 + 0.2 * j / len(can_dung), f"Dựng PDF {j}/{len(can_dung)}")
-                kq = hd_view.tao_pdf([f for _, f, _ in lo], os.path.join(os.path.dirname(lo[0][1]), "pdf"))
+                kq = hd_view.tao_pdf([f for _, f, _ in lo], lambda f: os.path.join(os.path.dirname(f), "pdf"))
                 for (r, f, dich), (_, pdf, loi) in zip(lo, kq):
                     if pdf and os.path.exists(pdf):
                         os.makedirs(os.path.dirname(dich), exist_ok=True)
@@ -991,7 +991,7 @@ def invoices(mst, loai):
         return []
     d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}")
     khoa = (mst, loai, out_dir())
-    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"), os.path.join(d, "pdf_goc"), os.path.join(d, "detail"))  # đổi file/ghi chú/thư mục -> đọc lại
+    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"), os.path.join(d, "pdf_goc"), os.path.join(d, "detail"), os.path.join(d, "chi_tiet_cong"))  # đổi file/ghi chú/thư mục -> đọc lại
     if _INV.get(khoa, (None,))[0] == dau:
         return _INV[khoa][1]
     rows = _invoices(mst, loai, p)
@@ -1031,6 +1031,11 @@ def _invoices(mst, loai, p):
         if os.path.exists(g):
             rows[-1]["pdf_goc"] = g
         r = rows[-1]
+        if not r["file"]:  # cổng không cho xuất XML -> dùng chi tiết lấy từ màn hình Xem hóa đơn
+            ct = os.path.join(xml_dir, "chi_tiet_cong", os.path.basename(f)[:-4] + ".xml")
+            if os.path.exists(ct):
+                r["ct"] = ct
+                r["pdf"] = _pdf_of(ct) if os.path.exists(_pdf_of(ct)) else ""
         lh = r.get("loai_hd", "")
         if lh == "HĐ chiết khấu":  # hóa đơn chiết khấu -> giá trị âm
             for k in ("chua_thue", "thue", "tong"):
@@ -1459,7 +1464,7 @@ def api_data(kind):
         d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{request.args.get('loai', 'mua')}")
         if not os.path.isdir(d):
             return jsonify([])
-        dau = tuple(sorted((e.name, e.stat().st_mtime) for e in os.scandir(d) if e.is_file()))
+        dau = (tuple(sorted((e.name, e.stat().st_mtime) for e in os.scandir(d) if e.is_file())), _mt(os.path.join(d, "chi_tiet_cong")))
         if _BK.get(d, (None,))[0] != dau:
             _BK[d] = (dau, doc_thu_muc(d))
         return jsonify(_BK[d][1])

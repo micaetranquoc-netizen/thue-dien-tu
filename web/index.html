@@ -478,9 +478,12 @@ async function loadHd(){const l=$('#hdLoai').value,goc=$('#hdGoc').checked;
   let rows=(await fetchAll('invoices','&loai='+l)).filter(r=>inRange(goc&&r.ngay_goc?r.ngay_goc:r.ngay));
   if($('#hdChua').checked)rows=rows.filter(r=>r.duyet=='Chưa duyệt');
   rows.forEach(r=>{r.ngay_vn=vn(r.ngay);r.kk=r.khac_ky?'Khác kỳ':''});const ban=l=='ban';
+  // có HĐ của chi nhánh phụ thuộc (MST-001…) -> hiện cột MST đơn vị để lọc, cộng riêng từng chi nhánh
+  const cnk=ban?'mst_ban':'mst_mua',cn=rows.some(r=>/^\d{10}-\d{3}$/.test(r[cnk]||''));
   grid('gHd',[{k:'_chk',t:'<input type="checkbox" id="hdAll">',nofilter:1,noexp:1,r:r=>`<input type="checkbox" class="hdc" data-key="${r.key}" data-mst="${r.mst}">`},
     ...(multi()?[{k:'mst',t:'MST tải'}]:[]),{k:'ngay_vn',t:'Ngày'},{k:'ky_hieu',t:'Ký hiệu HĐ'},{k:'so',t:'Số HĐ'},
     ban?{k:'mst_mua',t:'MST người mua'}:{k:'mst_ban',t:'MST người bán'},ban?{k:'ten_mua',t:'Người mua',w:260}:{k:'ten_ban',t:'Người bán',w:260},
+    ...(cn?[{k:cnk,t:ban?'MST đơn vị bán':'MST đơn vị mua',opts:1}]:[]),
     {k:'chua_thue',t:'Tiền C.Thuế',sum:1},{k:'thue',t:'Tiền Thuế',sum:1},{k:'ck',t:'Tiền CK.TM',sum:1},{k:'phi',t:'Tiền phí',sum:1},{k:'tong',t:'Tiền T.Toán',sum:1},
     {k:'trang_thai',t:'T.thái HĐ',opts:1},{k:'kq',t:'Kết quả k.tra',opts:1},
     {k:'lq_loai',t:'TT/ĐC',opts:1},{k:'hd_goc',t:'HĐ gốc bị TT/ĐC',w:200},{k:'kk',t:'Khác kỳ',opts:1},
@@ -491,7 +494,7 @@ async function loadHd(){const l=$('#hdLoai').value,goc=$('#hdGoc').checked;
     {k:'link_tc',t:'HĐ gốc (PDF)',nofilter:1,xt:'Link tra cứu HĐ gốc',xl:r=>r.link_tc?{text:r.link_rieng?r.link_tc:'Trang tra cứu '+(r.ncc||''),url:r.link_tc}:'',
       r:r=>r.pdf_goc?fileLink(r.pdf_goc,'<b style="color:#2e7d32">PDF gốc</b>'):r.link_tc?`<a href="#" title="${r.link_tc}${r.ma_tc?' – mã: '+r.ma_tc:''}" onclick="moUrl(decodeURIComponent('${encodeURIComponent(r.link_tc)}'));return false">${r.link_rieng?'Tra cứu':'Trang NCC'}</a>`:''},
     {k:'file',t:'Chi tiết',nofilter:1,xt:'File XML gốc',xl:r=>(r.xml||r.file)?{text:'Mở XML',url:r.xml||r.file}:'',
-      r:r=>r.file?`${fileLink(r.xml||r.file,'XML')} · <a href="#" onclick="pdfHd(['${encodeURIComponent(r.file)}'],1);return false">PDF</a> · <a href="#" onclick="xemHd('${encodeURIComponent(r.file)}');return false">Xem</a>`:'<span style="color:#aaa">chưa có XML</span>'},
+      r:r=>r.file?`${fileLink(r.xml||r.file,'XML')} · <a href="#" onclick="pdfHd(['${encodeURIComponent(r.file)}'],1);return false">PDF</a> · <a href="#" onclick="xemHd('${encodeURIComponent(r.file)}');return false">Xem</a>`:r.ct?`<span title="Cổng thuế không cho xuất XML HĐ này – chi tiết lấy từ màn hình Xem hóa đơn" style="color:#888">Cổng</span> · <a href="#" onclick="pdfHd(['${encodeURIComponent(r.ct)}'],1);return false">PDF</a> · <a href="#" onclick="xemHd('${encodeURIComponent(r.ct)}');return false">Xem</a>`:'<span style="color:#aaa">chưa có XML</span>'},
     {k:'pdf',t:'PDF',hide:1,xt:'File PDF (bản thể hiện)',xl:r=>r.pdf?{text:'Mở PDF',url:r.pdf}:''}],rows,'hoa_don_'+l);
   $('#hdAll').onclick=e=>{e.stopPropagation();$$('#gHd .hdc').forEach(c=>c.checked=e.target.checked)}}
 async function saveNote(mst,keys,data){await api('/api/note',{method:'POST',body:{mst,keys,...data}});xoaCache();
@@ -499,7 +502,7 @@ async function saveNote(mst,keys,data){await api('/api/note',{method:'POST',body
 $('#gHd').addEventListener('change',e=>{const t=e.target;if(!t.classList.contains('ed'))return;
   const v=t.type=='checkbox'?t.checked:t.value;saveNote(t.dataset.mst,[t.dataset.key],{[t.dataset.f]:v})});
 async function bulkHd(){const v=$('#hdBulk').value;if(!v)return;const ch=$$('#gHd .hdc:checked');if(!ch.length)return alert('Tích chọn hóa đơn trước');
-  if(v=='pdf'){const ks=new Set(ch.map(c=>c.dataset.key));const ps=GRIDS.gHd.all.filter(r=>ks.has(r.key)&&r.file).map(r=>encodeURIComponent(r.file));
+  if(v=='pdf'){const ks=new Set(ch.map(c=>c.dataset.key));const ps=GRIDS.gHd.all.filter(r=>ks.has(r.key)&&(r.file||r.ct)).map(r=>encodeURIComponent(r.file||r.ct));
     if(!ps.length)return alert('Các HĐ đã tích chưa có XML');return pdfHd(ps,1)}
   const by={};ch.forEach(c=>(by[c.dataset.mst]=by[c.dataset.mst]||[]).push(c.dataset.key));
   const data=v=='dv1'?{dv:true}:v=='dv0'?{dv:false}:{duyet:v};

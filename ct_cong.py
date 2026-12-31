@@ -5,6 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 THU_MUC = "chi_tiet_cong"
+NGUON = "HDMAX dựng từ màn hình Xem hóa đơn trên cổng thuế"
 
 
 def _s(v):
@@ -31,7 +32,7 @@ def _them(cha, *ds):
             ET.SubElement(cha, ten).text = v
 
 
-def dung_xml(j, ngay):
+def dung_xml(j, ngay, nguon=NGUON):
     """j: JSON chi tiết; ngay: hàm đổi tdlap (UTC) -> YYYY-MM-DD giờ VN. Trả bytes hoặc None nếu không có dòng hàng."""
     hang = j.get("hdhhdvu") or []
     if not hang or not j.get("nbmst") or j.get("shdon") is None:
@@ -58,15 +59,15 @@ def dung_xml(j, ngay):
         _them(ET.SubElement(lt, "LTSuat"), ("TSuat", x.get("tsuat")), ("ThTien", x.get("thtien")), ("TThue", x.get("tthue")))
     _them(tt, ("TgTCThue", j.get("tgtcthue")), ("TgTThue", j.get("tgtthue")), ("TTCKTMai", j.get("ttcktmai")), ("TgTPhi", j.get("tgtphi")),
           ("TgTTTBSo", j.get("tgtttbso")), ("TgTTTBChu", j.get("tgtttbchu")))
-    _them(g, ("MCCQT", j.get("mhdon") if len(str(j.get("mhdon") or "")) >= 20 else None), ("NguonDung", "HDMAX dựng từ màn hình Xem hóa đơn trên cổng thuế"))
+    _them(g, ("MCCQT", j.get("mhdon") if len(str(j.get("mhdon") or "")) >= 20 else None), ("NguonDung", nguon))
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(g, encoding="utf-8")
 
 
-def luu(j, xml_dir, ten, ngay):
-    b = dung_xml(j, ngay)
+def luu(j, xml_dir, ten, ngay, thu_muc=THU_MUC, nguon=NGUON):
+    b = dung_xml(j, ngay, nguon)
     if not b:
         return False
-    d = os.path.join(xml_dir, THU_MUC)
+    d = os.path.join(xml_dir, thu_muc)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, ten + ".xml"), "wb") as f:
         f.write(b)

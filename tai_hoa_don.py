@@ -808,6 +808,11 @@ def run(a, pwd):
                 print(f"  {n_tk}/{len(can_ct)} HĐ có 'thông tin khác' (mã tra cứu) trong chi tiết trên cổng")
         bk = os.path.join(a.out, f"bang_ke_chi_tiet_{a.loai}.xlsx")
         tien_do(0.99, "Lập bảng kê hàng hóa")
+        try:  # XML và cổng đều không có tên hàng (HĐ không mã) -> đọc từ PDF gốc đã ghép
+            import doc_pdf
+            kq["ct_moi"] += doc_pdf.bu(ds, xml_dir, ngay_vn, lambda i, n: (kiem_tra(), tien_do(0.99, f"Đọc tên hàng từ PDF {i}/{n}")))
+        except (OSError, ValueError) as e:
+            print(f"  không đọc được PDF gốc: {e}")
         if kq["xml_moi"] or kq["ct_moi"] or not os.path.exists(bk) or not thieu:
             tao_bang_ke(xml_dir, bk)
         else:

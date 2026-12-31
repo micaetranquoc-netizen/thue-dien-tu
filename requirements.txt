@@ -6,3 +6,4 @@ ddddocr
 playwright
 pywebview
 pypdf
+pdfplumber

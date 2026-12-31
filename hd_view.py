@@ -102,7 +102,7 @@ def html_hd(path):
 <tr><td colspan=9>Số tiền viết bằng chữ: <i>{e(t['TgTTTBChu'])}</i></td></tr></table>
 <div class=ky><div><b>Người mua hàng</b></div><div><b>Người bán hàng</b>
 {f"<div class=sig>Ký bởi: {e(nguoi_ky)}<br>Ký ngày: {e(ngay_ky)}</div>" if nguoi_ky else ""}</div></div>
-<div class=note>{"Bản dựng từ màn hình Xem hóa đơn trên cổng hoadondientu.gdt.gov.vn (hóa đơn này cổng không cho xuất XML)." if d["dung"] else f"Bản thể hiện do HDMAX dựng lại từ dữ liệu XML hóa đơn điện tử ({e(os.path.basename(path))}) tải từ cổng hoadondientu.gdt.gov.vn."}
+<div class=note>{"Bản dựng từ nội dung đọc trong PDF hóa đơn gốc; hãy đối chiếu với PDF gốc." if "PDF" in d["dung"] else "Bản dựng từ màn hình Xem hóa đơn trên cổng hoadondientu.gdt.gov.vn (hóa đơn này cổng không cho xuất XML)." if d["dung"] else f"Bản thể hiện do HDMAX dựng lại từ dữ liệu XML hóa đơn điện tử ({e(os.path.basename(path))}) tải từ cổng hoadondientu.gdt.gov.vn."}
 Không phải bản PDF do nhà cung cấp dịch vụ hóa đơn phát hành; giá trị pháp lý thuộc về file XML gốc.</div>
 </div></body></html>"""
 

@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request, send_file, abort
 import keyring
 
 APP = "ThueDienTu"
-VERSION = "2.2.3"
+VERSION = "2.2.4"
 UPDATE_REPO = "micaetranquoc-netizen/thue-dien-tu"
 FROZEN = getattr(sys, "frozen", False)
 # HOME: nơi chứa mã/tài nguyên (web, captcha_map.json); DATA: nơi ghi dữ liệu người dùng
@@ -687,6 +687,28 @@ def _goc_path(mst, loai, r):
     return os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}", "pdf_goc", _ten_hd(r) + ".pdf")
 
 
+def bu_hang_pdf(mst, loais=("mua", "ban")):
+    """HĐ mà XML/cổng thuế không có tên hàng: đọc từ PDF gốc vừa ghép, rồi lập lại bảng kê."""
+    import doc_pdf
+    from bang_ke import tao_bang_ke
+    from dieu_khien import tien_do, kiem_tra
+    n = 0
+    for lo in loais:
+        goc = os.path.join(out_dir(), mst, "hoa_don")
+        p, xd = os.path.join(goc, f"danh_sach_{lo}.json"), os.path.join(goc, f"xml_{lo}")
+        if not os.path.exists(p):
+            continue
+        moi = doc_pdf.bu(json.load(open(p, encoding="utf-8")), xd, _ngay_vn,
+                         lambda i, t: (kiem_tra(), tien_do(0.99, f"Đọc tên hàng từ PDF {i}/{t}")))
+        if moi:
+            n += moi
+            try:
+                tao_bang_ke(xd, os.path.join(goc, f"bang_ke_chi_tiet_{lo}.xlsx"))
+            except OSError as e:
+                print(f"  chưa cập nhật được file bảng kê (đang mở Excel?): {e}")
+    return n
+
+
 def nhap_goc(d):
     """Lấy PDF/XML gốc: tải đính kèm email (nếu đã cài) + đọc thư mục thả PDF, ghép với HĐ đã tải."""
     import nhap_pdf
@@ -804,7 +826,8 @@ def nhap_goc(d):
             dem["goc"] += 1
             print(f"  + PDF gốc {os.path.basename(f)} -> HĐ {'mua' if lo == 'mua' else 'bán'} {r['ky_hieu']} số {r['so']}")
         json.dump(idx, open(idx_p, "w", encoding="utf-8"), ensure_ascii=False)
-        JOB.status = (f"Ghép xong: {dem['goc']} PDF gốc, {dem['xml']} XML bù"
+        n_hang = bu_hang_pdf(mst)
+        JOB.status = (f"Ghép xong: {dem['goc']} PDF gốc, {dem['xml']} XML bù" + (f", {n_hang} HĐ lấy tên hàng từ PDF" if n_hang else "")
                       + (f", {dem['khong_khop']} file không khớp HĐ nào" if dem["khong_khop"] else ""))
         print(JOB.status)
     except Exception as e:
@@ -906,6 +929,8 @@ def xuat_hang_loat(d):
             print("PDF gốc theo nhà cung cấp:")
             for nh, x in ly_do.items():
                 print(f"  {nh}: " + "; ".join(f"{a} ×{b}" for a, b in x.items()))
+        if dem["pdf_goc"]:
+            bu_hang_pdf(mst, (loai,))
         if can_dung:
             import hd_view
             print(f"Dựng PDF từ XML cho {len(can_dung)} HĐ (không lấy được bản gốc từ nhà cung cấp)...")
@@ -991,7 +1016,7 @@ def invoices(mst, loai):
         return []
     d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{loai}")
     khoa = (mst, loai, out_dir())
-    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"), os.path.join(d, "pdf_goc"), os.path.join(d, "detail"), os.path.join(d, "chi_tiet_cong"))  # đổi file/ghi chú/thư mục -> đọc lại
+    dau = _mt(p, _note_path(mst), d, os.path.join(d, "pdf"), os.path.join(d, "pdf_goc"), os.path.join(d, "detail"), os.path.join(d, "chi_tiet_cong"), os.path.join(d, "chi_tiet_pdf"))  # đổi file/ghi chú/thư mục -> đọc lại
     if _INV.get(khoa, (None,))[0] == dau:
         return _INV[khoa][1]
     rows = _invoices(mst, loai, p)
@@ -1032,9 +1057,10 @@ def _invoices(mst, loai, p):
             rows[-1]["pdf_goc"] = g
         r = rows[-1]
         if not r["file"]:  # cổng không cho xuất XML -> dùng chi tiết lấy từ màn hình Xem hóa đơn
-            ct = os.path.join(xml_dir, "chi_tiet_cong", os.path.basename(f)[:-4] + ".xml")
-            if os.path.exists(ct):
-                r["ct"] = ct
+            ct = next((c for c in (os.path.join(xml_dir, t, os.path.basename(f)[:-4] + ".xml") for t in ("chi_tiet_pdf", "chi_tiet_cong"))
+                       if os.path.exists(c)), "")
+            if ct:
+                r["ct"], r["ct_pdf"] = ct, "chi_tiet_pdf" in ct
                 r["pdf"] = _pdf_of(ct) if os.path.exists(_pdf_of(ct)) else ""
         lh = r.get("loai_hd", "")
         if lh == "HĐ chiết khấu":  # hóa đơn chiết khấu -> giá trị âm
@@ -1464,7 +1490,7 @@ def api_data(kind):
         d = os.path.join(out_dir(), mst, "hoa_don", f"xml_{request.args.get('loai', 'mua')}")
         if not os.path.isdir(d):
             return jsonify([])
-        dau = (tuple(sorted((e.name, e.stat().st_mtime) for e in os.scandir(d) if e.is_file())), _mt(os.path.join(d, "chi_tiet_cong")))
+        dau = (tuple(sorted((e.name, e.stat().st_mtime) for e in os.scandir(d) if e.is_file())), _mt(os.path.join(d, "chi_tiet_cong"), os.path.join(d, "chi_tiet_pdf")))
         if _BK.get(d, (None,))[0] != dau:
             _BK[d] = (dau, doc_thu_muc(d))
         return jsonify(_BK[d][1])

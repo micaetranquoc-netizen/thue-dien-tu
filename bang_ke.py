@@ -49,6 +49,8 @@ def doc_xml(data, nguon):
         "Ngày lập": _t(tc, "NLap"), "MST bán": _t(nb, "MST"), "Tên người bán": _t(nb, "Ten"),
         "MST mua": _t(nm, "MST"), "Tên người mua": _t(nm, "Ten") or _t(nm, "HVTNMHang"),
     }
+    nd_ = _t(root, ".//NguonDung")
+    nguon_dl = "XML" if not nd_ else "Cổng thuế" if "PDF" not in nd_ else "PDF gốc – lệch tổng, kiểm tra" if "LỆCH" in nd_ else "PDF gốc"
     rows = []
     for it in (nd.findall("./DSHHDVu/HHDVu") if nd is not None else []):
         thtien = _num(_t(it, "ThTien"))
@@ -68,7 +70,7 @@ def doc_xml(data, nguon):
             "Số lượng": _num(_t(it, "SLuong")), "Đơn giá": _num(_t(it, "DGia")),
             "Chiết khấu": _num(_t(it, "STCKhau")), "Thành tiền": thtien,
             "Thuế suất": tsuat, "Tiền thuế": thue,
-            "Tổng TT HĐ": _num(_t(nd, "TToan/TgTTTBSo")), "File": nguon})
+            "Tổng TT HĐ": _num(_t(nd, "TToan/TgTTTBSo")), "File": nguon, "Nguồn": nguon_dl})
     return rows
 
 
@@ -76,7 +78,7 @@ def doc_thu_muc(src):
     files = [src] if os.path.isfile(src) else sorted(
         glob.glob(os.path.join(src, "**", "*.zip"), recursive=True) +
         glob.glob(os.path.join(src, "**", "*.xml"), recursive=True))
-    rows, da = [], set()  # mỗi hóa đơn chỉ đọc 1 lần (zip và XML đã giải nén là cùng 1 HĐ)
+    rows, da, cho = [], set(), {}  # mỗi hóa đơn chỉ đọc 1 lần (zip và XML đã giải nén là cùng 1 HĐ)
     for f in files:
         try:
             if f.lower().endswith(".zip"):
@@ -91,10 +93,16 @@ def doc_thu_muc(src):
                 k = (r[0]["MST bán"], r[0]["Mẫu số"], r[0]["Ký hiệu"], r[0]["Số HĐ"])
                 if k in da:
                     continue
+                if not any(x["Tên hàng"] for x in r):  # không có tên hàng -> ưu tiên chi tiết lấy từ cổng / PDF gốc nếu có
+                    cho.setdefault(k, r)
+                    continue
                 da.add(k)
                 rows += r
         except Exception as e:
             print(f"Bỏ qua {f}: {e}", file=sys.stderr)
+    for k, r in cho.items():
+        if k not in da:
+            rows += r
     return rows
 
 
